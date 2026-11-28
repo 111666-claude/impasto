@@ -65,6 +65,12 @@ type Layer struct {
 	Mask        mask.Mask
 	Effects     []effects.Effect
 	ClipToBelow bool
+	// Luma, when non-nil and valid, scales the layer's visibility per pixel by
+	// the luminance of the backdrop composited beneath it. Its coverage
+	// multiplies the alpha that Opacity, Mask and ClipToBelow already shape,
+	// and the result still goes through Mode. A nil or invalid Luma changes
+	// nothing. See LumaCondition for the threshold and transition semantics
+	Luma *LumaCondition
 }
 
 func (*Layer) isNode() {}
@@ -200,8 +206,10 @@ func renderLayer(l *Layer, backdrop *raster.Buffer, base *coverage, needBase boo
 		if img != nil && !img.Bounds().Empty() {
 			// A layer that is only blended needs nothing from its image beyond
 			// reading it, so it skips the buffer that a mask, a clip or an
-			// effect would need to write to
-			if n, ok := img.(*image.NRGBA); ok && l.Mask == nil && len(l.Effects) == 0 && !needBase && !(l.ClipToBelow && base != nil) {
+			// effect would need to write to. A luma condition reads the
+			// backdrop per pixel, which the 8-bit fast path cannot do, so it
+			// converts the image first
+			if n, ok := img.(*image.NRGBA); ok && l.Mask == nil && len(l.Effects) == 0 && !needBase && !(l.ClipToBelow && base != nil) && !l.Luma.enabled() {
 				blend.CompositeNRGBA(backdrop, n, origin, l.Mode, opacityOr(l.Opacity))
 				return nil, nil
 			}
@@ -241,7 +249,11 @@ func renderLayer(l *Layer, backdrop *raster.Buffer, base *coverage, needBase boo
 	op := opacityOr(l.Opacity)
 	sorted := effects.Sort(l.Effects)
 	if len(sorted) == 0 {
-		blend.CompositeRect(backdrop, content, origin, l.Mode, op)
+		if l.Luma.enabled() {
+			blend.CompositeLumaRect(backdrop, content, origin, l.Mode, op, l.Luma.ramp())
+		} else {
+			blend.CompositeRect(backdrop, content, origin, l.Mode, op)
+		}
 		return next, nil
 	}
 
@@ -263,16 +275,39 @@ func renderLayer(l *Layer, backdrop *raster.Buffer, base *coverage, needBase boo
 		all = append(all, e.Render(scratch)...)
 	}
 
+	// A luma condition attenuates the layer and its effects together, as
+	// opacity does. The coverage is read once from the backdrop over the
+	// scratch rect, then scaled into each premultiplied buffer. Scratch may
+	// still alias the caller's Content, so it is cloned before the write; a
+	// windowed buffer, a masked/clipped copy and the effect outputs are
+	// already canvas-owned
+	var lumaCov []float32
+	if l.Luma.enabled() {
+		lumaCov = l.Luma.lumaCoverage(backdrop, scratchRect)
+		if scratch == content && !own {
+			scratch = scratch.Clone()
+		}
+	}
+
 	// Behind effects, then the layer, then front effects
 	at := scratchRect.Min
 	for _, r := range all {
 		if r.Behind {
+			if lumaCov != nil {
+				applyLumaCoverage(r.Pixels, lumaCov)
+			}
 			blend.CompositeRect(backdrop, r.Pixels, at, r.Mode, r.Opacity*op)
 		}
+	}
+	if lumaCov != nil {
+		applyLumaCoverage(scratch, lumaCov)
 	}
 	blend.CompositeRect(backdrop, scratch, at, l.Mode, op)
 	for _, r := range all {
 		if !r.Behind {
+			if lumaCov != nil {
+				applyLumaCoverage(r.Pixels, lumaCov)
+			}
 			blend.CompositeRect(backdrop, r.Pixels, at, r.Mode, r.Opacity*op)
 		}
 	}

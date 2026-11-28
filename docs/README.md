@@ -28,7 +28,7 @@ be used on its own.
 | [gradient](gradient.md) | The five geometries, stops, opacity, spread modes                            |
 | [blur](blur.md)         | The three-box Gaussian approximation, sigma vs radius                        |
 | [effects](effects.md)   | The eight layer styles, their parameters, stacking order                     |
-| [canvas](canvas.md)     | Documents, layers, groups, clipping, rendering                               |
+| [canvas](canvas.md)     | Documents, layers, groups, clipping, luma conditions, rendering             |
 
 ## Cross-cutting topics
 

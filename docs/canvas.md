@@ -32,6 +32,7 @@ type Layer struct {
     Mask        mask.Mask
     Effects     []effects.Effect
     ClipToBelow bool
+    Luma        *LumaCondition
 }
 ```
 
@@ -267,13 +268,63 @@ This lives in `canvas` rather than [`mask`](mask.md#what-is-not-here) because it
 is a compositing-order rule: its coverage depends on the layer stack, which a
 `Mask` has no access to.
 
+## Luminance conditions
+
+A highlight texture often belongs only in the shadows beneath it. A hand-painted
+mask can say where, but it has to be redone every time the backdrop changes. A
+`LumaCondition` derives that mask from the backdrop's own luminance at render
+time:
+
+```go
+&canvas.Layer{
+    Content: shine,
+    Luma: &canvas.LumaCondition{
+        Dark:    0.15,            // fully visible at this luminance and below
+        Light:   0.45,            // fully hidden at this luminance and above
+        Feather: 0.05,            // softens each end by this much
+        Select:  canvas.LumaDark, // reveal on the dark end
+    },
+}
+```
+
+`Dark` and `Light` are the linear-light luminance endpoints of the transition,
+in `[0,1]` (out-of-range values clamp). With `LumaDark` the layer is fully
+visible at `Dark - Feather` and below, fades linearly across
+`[Dark-Feather, Light+Feather]`, and is fully hidden at `Light + Feather` and
+above. `LumaLight` mirrors it, revealing the layer on the bright end. A
+`Feather` of zero gives a hard ramp between the two endpoints.
+
+Luminance is computed from the backdrop's **straight** (un-premultiplied)
+linear color with the ISO 32000-2 coefficients, so a partially transparent
+backdrop is judged by the color it actually has. A fully transparent backdrop
+has no color and reads as luminance zero: a dark condition reveals the layer
+over empty space, a light condition hides it there.
+
+The result is a per-pixel coverage in `[0,1]` that multiplies the layer's alpha
+before compositing. It therefore acts **together with** `Opacity`, `Mask`,
+`ClipToBelow` and `Mode`, never instead of them — the four coverages multiply,
+and the attenuated source still goes through the layer's blend mode. On a layer
+with effects the same coverage scales the layer and every effect, so they fade
+together as they do for opacity.
+
+A nil `Luma`, or an enabled condition whose thresholds are `NaN` or whose
+widened transition has no positive width, is ignored and the layer renders
+exactly as without it. No input buffer is modified: like a mask, a condition
+that has to scale a caller-owned buffer works on a copy.
+
+Because the condition reads the backdrop per pixel, an `*image.NRGBA` layer
+that would otherwise use the [8-bit fast path](#image-layers) is converted to a
+float buffer first; the pixels are identical either way.
+
 ## How a layer renders
 
 Worth knowing in order, because it explains most ordering questions:
 
 1. **Load** the content, for a lazy layer, then **crop** it to the document if it
    extends past it. An NRGBA [image layer](#image-layers) with nothing to write to
-   skips the remaining steps except compositing and is blended directly.
+   skips the remaining steps except compositing and is blended directly. A luma
+   condition reads the backdrop per pixel, so it forfeits that fast path and
+   converts the image first.
 2. **Copy** the content, only if it is about to be masked or clipped and it came
    from `Content`, so the caller's buffer is never mutated. A buffer from `Load`
    is already canvas's.
@@ -282,29 +333,36 @@ Worth knowing in order, because it explains most ordering questions:
 5. **Sort the effects** into [canonical order](effects.md#stacking-order).
 6. **Render each effect** against the masked content, grown by the effects'
    [bleed](effects.md#bounded-effects) or expanded to the document.
-7. **Composite behind-effects** (shadows, outer glow) onto the backdrop.
-8. **Composite the layer** with its own mode and opacity.
-9. **Composite front-effects** (everything else) on top.
+7. **Read the luma condition**, if any, from the backdrop as a coverage field.
+   A layer with no effects applies it pixel by pixel while compositing; a layer
+   with effects scales the layer and every effect buffer by the same field.
+8. **Composite behind-effects** (shadows, outer glow) onto the backdrop.
+9. **Composite the layer** with its own mode and opacity.
+10. **Composite front-effects** (everything else) on top.
 
 Two consequences fall out of this. Effects see the layer's content *after*
 masking, so a mask reshapes the shadow too. And effect opacity is multiplied by
-layer opacity in step 7 and 9, which is what keeps a layer and its effects fading
-together.
+layer opacity in step 8 and 10, which is what keeps a layer and its effects fading
+together. A luma condition scales that same set of contributions, so it fades the
+shadow with the layer as well.
 
 ## Immutability
 
-`Render` never mutates a caller's buffer. Masking and clipping are the only steps
-that write to a layer's content, so the copy in step 2 is what guarantees it. A
-layer can be re-composited with different settings, or shared between two
-documents, without surprises:
+`Render` never mutates a caller's buffer. Masking, clipping and a luma condition
+on an effect-bearing layer are the steps that scale a layer's pixels, and each
+works on a copy so the buffer you supplied stays pristine. A layer can be
+re-composited with different settings, or shared between two documents, without
+surprises:
 
 ```go
 doc.Root.Layers[0].(*canvas.Layer).Opacity = 0.5
 out2 := canvas.MustRender(doc)  // content is still pristine
 ```
 
-A layer that is not masked or clipped is composited straight from the buffer you
-gave it, so rendering it allocates nothing for the content.
+A layer with no mask, clip or luma scaling is composited straight from the
+buffer you gave it, so rendering it allocates nothing for the content. A luma
+condition on an effect-free layer never touches the source at all — it reads the
+backdrop while compositing — and the backdrop is never written either.
 
 ## Determinism
 
@@ -358,3 +416,10 @@ other content.
 - **`Place` overwrites**, it does not composite.
 - **Effect slice order is ignored.** See [stacking order](effects.md#stacking-order).
 - **The clip base is the last non-clipped layer**, and a group resets it.
+- **Luma thresholds are linear-light, not sRGB percentages.** Gray 128 is about
+  0.216 in linear light, so thresholds that look "mid" against an 8-bit swatch
+  need to sit around that value. See [luminance conditions](#luminance-conditions).
+- **Transparency reads as luminance zero.** A dark condition therefore reveals a
+  layer over an empty backdrop; use `LumaLight` or a mask if that is not wanted.
+- **An invalid luma condition is ignored, not an error.** A `NaN` threshold or a
+  transition with no width leaves the layer rendering as if `Luma` were nil.

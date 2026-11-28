@@ -132,6 +132,38 @@ blend the rest through `BlendPixel`.
 once. Its bounds need not start at the origin, and a sub-image is read where it
 sits in its parent.
 
+### CompositeLumaRect
+
+```go
+blend.CompositeLumaRect(dst, src *raster.Buffer, origin image.Point, m Mode, opacity float32, ramp blend.LumaRamp)
+```
+
+`CompositeLumaRect` is `CompositeRect` with a per-pixel opacity read from the
+backdrop's luminance. Each source pixel is scaled by the ramp's coverage before
+it is blended, so the condition composes with the passed-in opacity and with any
+blend mode. A source pixel scaled to zero leaves the backdrop untouched, and a
+transparent source pixel is skipped.
+
+```go
+ramp := blend.LumaRamp{
+    Lo:      0.15,          // coverage 1 at this luminance and below (LumaDark)
+    Hi:      0.45,          // coverage 0 at this luminance and above
+    Feather: 0.05,          // widens both ends by this much
+    Select:  blend.LumaDark,
+    Weights: blend.ISOLuma, // 0.3 R, 0.59 G, 0.11 B on straight linear color
+}
+blend.CompositeLumaRect(dst, src, origin, blend.Normal, 1, ramp)
+```
+
+Coverage is a linear ramp over `[Lo-Feather, Hi+Feather]`; `LumaLight` mirrors
+it. Luminance uses the straight (un-premultiplied) backdrop color, and a fully
+transparent backdrop has no color so it reads as zero. An invalid ramp — a `NaN`
+threshold, or a widened transition with no positive width — falls back to plain
+`CompositeRect`, so the call never fails and never changes the result a caller
+without the condition would get. `canvas.LumaCondition` is the layer-level
+wrapper that supplies the weights and threads the coverage through masks,
+opacity and effects.
+
 ## The modes
 
 Values are a fixed `iota` ordering that is part of the API. You can persist the
