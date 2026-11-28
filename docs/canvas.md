@@ -32,6 +32,8 @@ type Layer struct {
     Mask        mask.Mask
     Effects     []effects.Effect
     ClipToBelow bool
+    Transform   *transform.Affine
+    Sampling    transform.Sampling
 }
 ```
 
@@ -46,7 +48,7 @@ out := canvas.MustRender(doc)    // panics instead
 img := out.ToImage(8)
 ```
 
-`Render` fails for two reasons. The first is invalid document dimensions:
+`Render` fails for three reasons. The first is invalid document dimensions:
 
 ```go
 _, err := canvas.Render(&canvas.Document{Width: 0, Height: 10})
@@ -55,9 +57,12 @@ _, err := canvas.Render(&canvas.Document{Width: 0, Height: 10})
 
 The second is a [lazy layer](#lazy-layers) whose `Load` returns an error, which
 stops the render and is returned wrapped with the layer's position in the stack.
-Everything else about a document is renderable by construction. A layer with no
-`Content` and no `Load` is skipped, an out-of-range blend mode falls back to
-Normal, an empty group contributes nothing.
+The third is a [layer transform](#layer-transforms) that is singular or
+non-finite, which cannot be sampled through and fails with the typed
+`transform.ErrSingular` or `transform.ErrNonFinite`. Everything else about a
+document is renderable by construction. A layer with no `Content` and no `Load`
+is skipped, an out-of-range blend mode falls back to Normal, an empty group
+contributes nothing.
 
 ## Layer content and origin
 
@@ -90,6 +95,43 @@ buffer. Layers with a drop shadow can differ by about 1e-6 in a float, because
 the shadow is computed on a differently sized buffer and its offset and blur round
 differently. In 8-bit output that shows as a byte that is one level apart, on a
 very small share of pixels.
+
+### Layer transforms
+
+A layer can carry one optional affine transform for translating, non-uniformly
+scaling, rotating and shearing its content, composed into a single map. It maps
+content-local pixel coordinates to offsets from `Origin`, so `Translate` shifts
+the layer and `Rotate` turns it about its top-left; combine the
+[`transform`](transform.md) constructors to move the pivot first.
+
+```go
+m := transform.Translate(16, 16).
+    Multiply(transform.Rotate(math.Pi / 6)).
+    Multiply(transform.Scale(1.5, 1))
+layer := &canvas.Layer{
+    Content:   sticker,
+    Origin:    image.Pt(120, 80),
+    Transform: &m,
+    Sampling:  transform.Bilinear,
+}
+```
+
+The renderer inverts the map and walks each output pixel center back to its
+source point. `NearestNeighbor`, the zero value, keeps hard edges hard;
+`Bilinear` blends the four surrounding pixels in premultiplied space, with
+transparent taps past the source edge, so a rotated or scaled edge fades out
+without a black fringe. The warped result is a fresh buffer placed at a new
+origin, after which the ordinary pipeline takes over unchanged: opacity, the
+blend mode, masks and clip-to-below all act in document coordinates on the
+transformed pixels, and effects see the warped content exactly as if it had
+been drawn that way. Content that lands outside the document is clipped, and
+content entirely outside contributes nothing.
+
+A singular or non-finite matrix cannot be sampled through, so `Render` fails
+with `transform.ErrSingular` or `transform.ErrNonFinite` instead of producing
+undefined pixels. Warping never writes to `Content` or `Image`, and a nil
+`Transform` skips resampling entirely, leaving the output bit-for-bit what it
+was without the field.
 
 ### Placing content
 

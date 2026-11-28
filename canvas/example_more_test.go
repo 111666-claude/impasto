@@ -4,11 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"math"
 
 	"github.com/odevine/impasto/blend"
 	"github.com/odevine/impasto/canvas"
 	"github.com/odevine/impasto/mask"
 	"github.com/odevine/impasto/raster"
+	"github.com/odevine/impasto/transform"
 )
 
 // Place copies a smaller image into a new document-sized buffer at a position,
@@ -55,6 +57,36 @@ func ExampleLayer_origin() {
 	// Output:
 	// badge at (10,10): 1, one pixel before it: 0, last pixel: 1
 	// badge hanging off the corner: 1 at (1,1), 0 at (2,2)
+}
+
+// A layer can carry one affine transform. It maps content coordinates to
+// offsets from Origin, so the same sticker can be rotated and scaled into
+// several places. Bilinear sampling fades a rotated edge without a fringe
+func ExampleLayer_transform() {
+	// A 3x3 sticker with an opaque center and transparent surround
+	sticker := raster.MustNewBuffer(3, 3)
+	sticker.Set(1, 1, 0.2, 0.6, 0.9, 1)
+	// Rotate about the sticker center (local 1.5,1.5): move the center to the
+	// origin, turn, then move it back. The center pixel stays in place while
+	// the surrounding pixels rotate around it
+	aboutCenter := transform.Translate(1.5, 1.5).
+		Multiply(transform.Rotate(math.Pi / 2)).
+		Multiply(transform.Translate(-1.5, -1.5))
+	doc := &canvas.Document{Width: 16, Height: 16, Root: canvas.Group{
+		PassThrough: true,
+		Layers: []canvas.Node{
+			&canvas.Layer{Content: sticker, Origin: image.Pt(2, 2), Transform: &aboutCenter, Sampling: transform.Bilinear},
+			&canvas.Layer{Content: sticker, Origin: image.Pt(9, 9), Transform: &aboutCenter, Sampling: transform.Bilinear},
+		},
+	}}
+	out := canvas.MustRender(doc)
+	// Each sticker's center sits one pixel inside its origin and is unchanged
+	// by the quarter turn
+	_, _, _, first := out.At(3, 3)
+	_, _, _, second := out.At(10, 10)
+	fmt.Printf("first sticker center: %.0f, second sticker center: %.0f\n", first, second)
+	// Output:
+	// first sticker center: 1, second sticker center: 1
 }
 
 // A layer can build its content when it is composited, so a document of many

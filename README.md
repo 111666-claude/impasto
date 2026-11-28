@@ -55,6 +55,7 @@ Lower layers never import higher ones, so each package works on its own.
 | `path`     | Bezier construction, anti-aliased fill (nonzero/even-odd), and stroking (joins, caps, dashes)      |
 | `gradient` | Linear, radial, angle, reflected, and diamond gradients with per-stop opacity                      |
 | `blur`     | 3-pass box blur as a separable Gaussian approximation                                              |
+| `transform`| 2D affine maps (translate, scale, rotate, shear) with nearest-neighbor and bilinear resampling     |
 | `effects`  | The declarative layer styles                                                                       |
 | `canvas`   | Layer stack, groups, and `Render`                                                                  |
 
@@ -116,6 +117,7 @@ the obvious thing might be the wrong thing.
 | [path](docs/path.md)         | Bezier construction, fill rules, anti-aliasing, stroking |
 | [gradient](docs/gradient.md) | The five geometries, stops, opacity, spread modes        |
 | [blur](docs/blur.md)         | The three-box Gaussian approximation, sigma vs radius    |
+| [transform](docs/transform.md) | Affine maps, composition and inversion, warp resampling |
 | [effects](docs/effects.md)   | The eight layer styles, their parameters, stacking order |
 | [canvas](docs/canvas.md)     | Documents, layers, groups, clipping, rendering           |
 

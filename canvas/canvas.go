@@ -24,6 +24,7 @@ import (
 	"github.com/odevine/impasto/effects"
 	"github.com/odevine/impasto/mask"
 	"github.com/odevine/impasto/raster"
+	"github.com/odevine/impasto/transform"
 )
 
 // Node is a layer or a group. The interface is closed to this package's two
@@ -55,12 +56,26 @@ type Node interface {
 // image, or a layer that needs its content written to, is converted first. Canvas
 // never writes to an image, so one decoded image can be shared by any number of
 // layers and concurrent renders. A nil or empty image contributes nothing
+//
+// Transform optionally resamples the content before anything else in the layer's
+// pipeline. It maps content pixel coordinates to offsets from Origin, so
+// Translate(tx,ty) shifts by (tx,ty) pixels and Rotate turns about the content's
+// top-left; compose the transform package's constructors for combined moves.
+// Sampling picks between nearest-neighbor and bilinear; a nil Transform leaves
+// the content exactly where Origin puts it and skips resampling entirely, so
+// documents without transforms render bit-for-bit as before. Warping always
+// produces a new buffer, so Transform never writes to Content or Image, and the
+// warped result still passes through opacity, the blend mode, document-space
+// masks, clip-to-below and effects. A singular or non-finite Transform makes
+// Render fail rather than draw undefined pixels
 type Layer struct {
 	Content     *raster.Buffer
 	Origin      image.Point
 	Load        func() (*raster.Buffer, image.Point, error)
 	Image       image.Image
 	LoadImage   func() (image.Image, image.Point, error)
+	Transform   *transform.Affine
+	Sampling    transform.Sampling
 	Opacity     float32
 	Mode        blend.Mode
 	Mask        mask.Mask
@@ -201,8 +216,9 @@ func renderLayer(l *Layer, backdrop *raster.Buffer, base *coverage, needBase boo
 		if img != nil && !img.Bounds().Empty() {
 			// A layer that is only blended needs nothing from its image beyond
 			// reading it, so it skips the buffer that a mask, a clip or an
-			// effect would need to write to
-			blendOnly := l.Mask == nil && len(l.Effects) == 0 && !needBase && !(l.ClipToBelow && base != nil)
+			// effect would need to write to. A transformed layer resamples
+			// first, so it needs the buffer too
+			blendOnly := l.Transform == nil && l.Mask == nil && len(l.Effects) == 0 && !needBase && !(l.ClipToBelow && base != nil)
 			if ix, ok := img.(*blend.Indexed); ok {
 				if blendOnly {
 					blend.CompositeIndexed(backdrop, ix, origin, l.Mode, opacityOr(l.Opacity))
@@ -223,6 +239,16 @@ func renderLayer(l *Layer, backdrop *raster.Buffer, base *coverage, needBase boo
 	}
 	if content == nil {
 		return base, nil
+	}
+	// The transform maps content-local pixel coordinates to offsets from
+	// Origin. Warping builds a fresh buffer, never touching the caller's
+	// content, and everything downstream then works in document coordinates
+	if l.Transform != nil {
+		warped, at, err := transform.Warp(content, *l.Transform, l.Sampling)
+		if err != nil {
+			return nil, fmt.Errorf("transform: %w", err)
+		}
+		content, origin, own = warped, origin.Add(at), true
 	}
 	doc := image.Rect(0, 0, backdrop.Width, backdrop.Height)
 	if rect := bufferRect(content, origin); !rect.In(doc) {
