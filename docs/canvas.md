@@ -107,8 +107,24 @@ into it, and both clip anything falling outside the document.
 
 ### Memory
 
-Isolated groups still use a document-sized buffer, and a layer with an effect
-that is not `Bounded` is expanded to the document for the render.
+An isolated group renders into its own buffer, but that buffer only covers the
+rectangle its children can reach when the extent is knowable up front: every
+layer holds its `Content` directly and every effect is
+[`Bounded`](effects.md#bounded-effects). The rectangle is the union of the
+layers' content grown by their effects' bleed and clipped to the document, so a
+2×2 logo in an isolated group on a 1024×1024 document costs a handful of bytes
+of group buffer rather than 16 MiB. Masks, opacity, blend modes and nested
+groups never enlarge it: a mask only reveals pixels, and a nested group
+contributes its own content rectangle.
+
+Two contents cannot be bounded ahead of time, so the group conservatively
+takes a buffer the size of the enclosing backdrop instead:
+
+- a lazy layer, whose content and position only exist once `Load` runs;
+- a layer with an effect that is not `Bounded`, which may write anywhere.
+
+The render is identical either way; only the allocation changes. A layer with
+an unbounded effect is likewise expanded to the document for the render.
 
 Document-sized layers cost memory. Fifty of them on a 4000x4000 document is fifty
 256 MB buffers. A layer with a small `Content` and an `Origin` costs only its own
@@ -153,8 +169,10 @@ names the position as `layer N` inside `group M` for each level of nesting.
 
 Lazy layers lower the peak because layers are composited in order. A pass-through
 group composites each one onto the output straight away, so the peak is the
-output plus the layer in flight. An isolated group still holds its own
-document-sized buffer for its children.
+output plus the layer in flight. An isolated group holds its own buffer for its
+children, but that buffer is sized to their content rectangle unless a lazy
+layer or an unbounded effect forces it to the enclosing backdrop's size (see
+[Memory](#memory)).
 
 ## Opacity
 
@@ -176,7 +194,9 @@ group. They are a pure organizational construct: the children composite directly
 onto the backdrop, as if the group were not there.
 
 **Isolated** groups composite their children onto a transparent buffer first,
-then blend that result as a unit. The children never see the backdrop.
+then blend that result as a unit. The children never see the backdrop. When
+their extent is knowable up front that buffer covers only the children's
+content rectangle rather than the whole document (see [Memory](#memory)).
 
 A group is isolated whenever any of these hold:
 
