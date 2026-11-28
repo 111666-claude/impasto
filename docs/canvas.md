@@ -33,10 +33,17 @@ type Layer struct {
     Effects     []effects.Effect
     ClipToBelow bool
 }
+
+type CurveAdjustment struct {
+    Curve    Curve      // []CurvePoint{{In, Out}, ...}
+    Mask     mask.Mask  // optional, document coordinates
+    Strength float32    // (0,1], zero means full
+}
 ```
 
-`Node` is a closed interface: a node is a `*Layer` or a `*Group`, and nothing
-else. Layers composite bottom to top in slice order, exactly as they read.
+`Node` is a closed interface: a node is a `*Layer`, a `*Group`, or a
+`*CurveAdjustment`, and nothing else. Layers composite bottom to top in slice
+order, exactly as they read.
 
 ## Rendering
 
@@ -232,6 +239,73 @@ This lives in `canvas` rather than [`mask`](mask.md#what-is-not-here) because it
 is a compositing-order rule: its coverage depends on the layer stack, which a
 `Mask` has no access to.
 
+## Curve adjustments
+
+A `CurveAdjustment` is a non-destructive node that retones the pixels already
+composited **below** it, without reading or writing any layer's content. It is
+the "brighten the flattened background before the character goes on" operation:
+stack it after the background layers and before the character, and only the
+background is affected.
+
+```go
+Layers: []canvas.Node{
+    &canvas.Layer{Content: sky},
+    &canvas.Layer{Content: hills},
+    // Lift the midtones of everything above, up to here
+    &canvas.CurveAdjustment{Curve: canvas.Curve{
+        {In: 0, Out: 0}, {In: 0.5, Out: 0.75}, {In: 1, Out: 1},
+    }},
+    &canvas.Layer{Content: character},   // composited after, so untouched
+}
+```
+
+**The curve is per-channel and piecewise linear.** `Curve` is a slice of
+`{In, Out}` points in linear light, joined by straight lines and applied to the
+red, green, and blue channels independently. Alpha never goes through the curve.
+
+**It acts on the buffer the surrounding group is compositing into.** In a
+pass-through group that is the shared backdrop, so the adjustment sees what was
+composited below the group as well as inside it. Inside an isolated group only
+the group's own children are present, so the adjustment cannot reach the backdrop
+outside the group. That is the same visibility a child blend mode has, and it is
+why an adjustment meant for the whole document belongs in a pass-through group.
+
+**Alpha is preserved and color stays premultiplied.** The node recovers straight
+color by dividing out alpha, curves it, and multiplies alpha back in. A fully
+transparent pixel is skipped entirely, so it never divides by zero or invents
+color. An identity curve (the diagonal through `0,0` and `1,1`) is detected and
+skipped, so an explicit no-op adjustment is bit-for-bit inert.
+
+### Control points
+
+`Curve` is normalized when it is used, never in place, so it is safe to share
+between renders:
+
+| Input                         | Result                                   |
+| ----------------------------- | ---------------------------------------- |
+| Points out of order           | sorted by `In`                           |
+| Finite coordinate outside [0,1] | clamped to the nearest end             |
+| A non-finite (`NaN`/`Inf`) coordinate | that point is ignored            |
+| Several points at the same `In` | the last one listed wins               |
+| No usable points              | the identity                             |
+| One usable point              | constant at that point's `Out`           |
+| Input past the first/last point | flat at the nearest endpoint's `Out`   |
+
+The docs' worked example, `(0,0) (0.5,0.75) (1,1)`, sends input `0` to `0`,
+`0.5` to `0.75`, and `1` to `1`. `Curve.At` uses the same evaluation, so a
+caller can preview a curve without rendering.
+
+### Mask and strength
+
+`Mask` confines the adjustment to part of the document, read in document
+coordinates just like a layer's mask. `Strength` blends between the original and
+curved pixel in `(0,1]`; a non-positive value is full strength, matching
+`Layer.Opacity`, and one above 1 clamps. A masked-out pixel is left untouched.
+
+An adjustment contributes no pixels, so it is never a clip base and does not
+break a clip chain: a `ClipToBelow` layer above it still attaches to the last
+layer below the adjustment.
+
 ## How a layer renders
 
 Worth knowing in order, because it explains most ordering questions:
@@ -320,3 +394,11 @@ other content.
 - **`Place` overwrites**, it does not composite.
 - **Effect slice order is ignored.** See [stacking order](effects.md#stacking-order).
 - **The clip base is the last non-clipped layer**, and a group resets it.
+- **A curve adjustment sees only what is composited below it**, and in an
+  isolated group that excludes the backdrop outside. See
+  [curve adjustments](#curve-adjustments).
+- **A curve adjustment is applied in linear light**, so `0.5` is the midpoint of
+  the working space, not sRGB 128 (`0.2159`). If a curve built from sRGB picker
+  values looks off, that is why.
+- **A curve adjustment with no usable points is the identity**, not black. It
+  changes nothing rather than clearing the image.

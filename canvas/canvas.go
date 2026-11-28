@@ -13,6 +13,10 @@
 // Only one loaded buffer is alive at a time, so a document of many large layers
 // no longer holds all of them for the whole render. Render returns the first
 // error a Load reports
+//
+// A CurveAdjustment is a node that changes the pixels already composited below
+// it without touching any layer's content, an RGB tone curve applied in place at
+// its position in the stack
 package canvas
 
 import (
@@ -26,8 +30,8 @@ import (
 	"github.com/odevine/impasto/raster"
 )
 
-// Node is a layer or a group. The interface is closed to this package's two
-// implementations
+// Node is a layer, a group, or a curve adjustment. The interface is closed to
+// this package's implementations
 type Node interface {
 	isNode()
 }
@@ -140,18 +144,33 @@ func renderChildren(nodes []Node, backdrop *raster.Buffer) error {
 			}
 			// A nested group does not serve as a clip base
 			clipBase = nil
+		case *CurveAdjustment:
+			// The node reads and writes the buffer built so far, so what is
+			// below it is adjusted and what is composited later is not. It adds
+			// no pixels, so it leaves the clip base alone: a clipped layer above
+			// an adjustment still attaches to the last layer below it
+			applyCurveAdjustment(node, backdrop)
 		}
 	}
 	return nil
 }
 
-// nextClips reports whether the node after index i is a clip-to-below layer
+// nextClips reports whether a clip-to-below layer is the next node that
+// composites pixels after index i. A curve adjustment adds no pixels, so it is
+// skipped: a clipped layer above an adjustment still attaches to the last layer
+// below it
 func nextClips(nodes []Node, i int) bool {
-	if i+1 >= len(nodes) {
-		return false
+	for j := i + 1; j < len(nodes); j++ {
+		switch next := nodes[j].(type) {
+		case *CurveAdjustment:
+			continue
+		case *Layer:
+			return next.ClipToBelow
+		default:
+			return false
+		}
 	}
-	next, ok := nodes[i+1].(*Layer)
-	return ok && next.ClipToBelow
+	return false
 }
 
 // coverage is an alpha field over a rectangle of the document, zero everywhere

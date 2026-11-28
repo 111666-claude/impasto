@@ -216,6 +216,53 @@ func ExampleRender() {
 	// Output: raster: invalid buffer dimensions: 0x10 must be positive
 }
 
+// A CurveAdjustment applies an RGB tone curve to the pixels composited below it,
+// without touching any layer's content. It sits in the layer stack like a node,
+// so a layer above it is unaffected
+func ExampleCurveAdjustment() {
+	// The bottom layer spans the document, the top covers only its left half
+	top := fill(2, 4, 0.5, 0.5, 0.5, 1)
+	doc := &canvas.Document{Width: 4, Height: 4, Root: canvas.Group{
+		PassThrough: true,
+		Layers: []canvas.Node{
+			&canvas.Layer{Content: fill(4, 4, 0.5, 0.5, 0.5, 1)},
+			// Lift the midpoint to 0.75, pinning black and white
+			&canvas.CurveAdjustment{Curve: canvas.Curve{{In: 0, Out: 0}, {In: 0.5, Out: 0.75}, {In: 1, Out: 1}}},
+			&canvas.Layer{Content: top},
+		},
+	}}
+	out := canvas.MustRender(doc)
+	left, _, _, _ := out.At(0, 2)  // above the adjustment, untouched
+	right, _, _, _ := out.At(3, 2) // below the adjustment, curved
+	fmt.Printf("above %.2f, below %.2f\n", left, right)
+	// Output: above 0.50, below 0.75
+}
+
+// A mask confines a curve adjustment to part of the document, read in document
+// coordinates like a layer's mask
+func ExampleCurveAdjustment_mask() {
+	doc := &canvas.Document{Width: 4, Height: 1, Root: canvas.Group{
+		PassThrough: true,
+		Layers: []canvas.Node{
+			&canvas.Layer{Content: fill(4, 1, 0.5, 0.5, 0.5, 1)},
+			&canvas.CurveAdjustment{
+				Curve: canvas.Curve{{In: 0, Out: 0}, {In: 0.5, Out: 0.75}, {In: 1, Out: 1}},
+				Mask: mask.FuncMask(func(x, y int) float32 {
+					if x < 2 {
+						return 1
+					}
+					return 0
+				}),
+			},
+		},
+	}}
+	out := canvas.MustRender(doc)
+	left, _, _, _ := out.At(0, 0)
+	right, _, _, _ := out.At(3, 0)
+	fmt.Printf("masked in %.2f, masked out %.2f\n", left, right)
+	// Output: masked in 0.75, masked out 0.50
+}
+
 // fill returns a document-sized buffer of one premultiplied linear color
 func fill(w, h int, r, g, b, a float32) *raster.Buffer {
 	buf := raster.MustNewBuffer(w, h)

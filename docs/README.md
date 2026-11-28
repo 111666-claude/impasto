@@ -39,6 +39,8 @@ A few things span packages and are documented where they bite hardest:
   every buffer in the library follows those rules.
 - **Determinism** and what preserves it is in [canvas](canvas.md#determinism).
 - **Effect stacking order** is in [effects](effects.md#stacking-order).
+- **Non-destructive retoning** with a curve node, and how a group scopes it, is
+  in [canvas](canvas.md#curve-adjustments).
 - **Text** is in [canvas](canvas.md#text), because impasto does not
   shape it.
 

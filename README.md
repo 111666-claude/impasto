@@ -43,6 +43,10 @@ re-composited with different settings without its content changing.
 **Effects are declarative.** A layer effect is a parameter struct rather than an
 imperative call, and the renderer decides how and when to rasterize it.
 
+**Adjustments are non-destructive.** A curve adjustment retones the composite
+below it in the stack and leaves every source layer untouched, so the same
+document can be re-rendered with a different curve.
+
 ## Packages
 
 Lower layers never import higher ones, so each package works on its own.
@@ -56,7 +60,7 @@ Lower layers never import higher ones, so each package works on its own.
 | `gradient` | Linear, radial, angle, reflected, and diamond gradients with per-stop opacity                      |
 | `blur`     | 3-pass box blur as a separable Gaussian approximation                                              |
 | `effects`  | The declarative layer styles                                                                       |
-| `canvas`   | Layer stack, groups, and `Render`                                                                  |
+| `canvas`   | Layer stack, groups, curve adjustments, and `Render`                                               |
 
 Most callers import only `canvas`.
 

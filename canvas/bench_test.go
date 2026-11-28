@@ -45,6 +45,22 @@ func BenchmarkRenderMidsize(b *testing.B) {
 	}
 }
 
+// BenchmarkCurveAdjustment isolates the curve node on a single mid-size layer, so
+// its cost is not hidden behind the rest of a document
+func BenchmarkCurveAdjustment(b *testing.B) {
+	d := &Document{Width: 1024, Height: 1024, Root: Group{
+		PassThrough: true,
+		Layers: []Node{
+			&Layer{Content: fill(1024, 1024, 0.5, 0.5, 0.5, 1)},
+			&CurveAdjustment{Curve: midtoneCurve},
+		},
+	}}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		MustRender(d)
+	}
+}
+
 // BenchmarkRenderPrintSize covers the heaviest realistic workload: a high-DPI
 // print canvas with many layers and active effects, aimed at well under a
 // second per render
