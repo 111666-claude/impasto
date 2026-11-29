@@ -98,6 +98,14 @@ png.Encode(w, out.ToImage(8))
 
 A layer's content can be smaller than the document. Set `Layer.Origin` to where its top-left sits. A layer can also build its content when it is composited by setting `Layer.Load`, so a document of many large layers does not hold them all at once.
 
+To show only part of a large document, render just that rectangle. The result is
+the same pixels a full render would produce there, and only the rectangle and
+what its effects reach are allocated:
+
+```go
+preview := canvas.MustRenderRegion(doc, image.Rect(1800, 1200, 2120, 1440))
+```
+
 ## Documentation
 
 The API reference lives on

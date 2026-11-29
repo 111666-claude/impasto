@@ -53,6 +53,13 @@ func MustNewBuffer(w, h int) *Buffer {
 	return b
 }
 
+// ValidateDimensions reports whether NewBuffer would accept w and h, without
+// allocating anything. Callers that need to know a size is safe before they
+// commit to a buffer, such as a renderer that may not touch any pixel, use it
+func ValidateDimensions(w, h int) error {
+	return validateDimensions(w, h)
+}
+
 // validateDimensions rejects non-positive, oversized, or overflowing sizes
 // before any allocation is attempted
 func validateDimensions(w, h int) error {

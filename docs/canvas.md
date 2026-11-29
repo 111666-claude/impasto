@@ -59,6 +59,50 @@ Everything else about a document is renderable by construction. A layer with no
 `Content` and no `Load` is skipped, an out-of-range blend mode falls back to
 Normal, an empty group contributes nothing.
 
+## Rendering a region
+
+A large document is often shown through a viewport that covers a small part of
+it. `RenderRegion` flattens only a rectangle of the document, in document
+coordinates, without building the whole thing:
+
+```go
+preview, err := canvas.RenderRegion(doc, image.Rect(1800, 1200, 2120, 1440))
+preview := canvas.MustRenderRegion(doc, rect) // panics instead
+```
+
+The result is exactly what `Render` would produce there:
+`RenderRegion(doc, r)` equals `Render(doc)` cropped to `r`, pixel for pixel. A
+region that runs past an edge of the document is clipped to it, and a region
+with no pixels inside the document is an error rather than an empty buffer,
+because `raster` cannot represent a zero-sized buffer. An invalid document size
+is the same error `Render` returns.
+
+Only the region is allocated. A layer is masked and clipped on just the pixels
+the region shows, not on a whole-buffer copy, so even a document-sized layer
+costs the viewport. Effects get the buffer they would get in a full render —
+which for a bounded effect is the content plus its bleed, and for an unbounded
+one the whole document — because changing that size would change the pixels. An
+isolated group's buffer is region-sized. A layer whose content and effects cannot
+reach the region is skipped entirely: no buffers, no effect calls, no `Load`. So
+the working memory of a preview tracks the viewport, plus the content of any
+layer carrying an unbounded effect.
+
+The way this stays exact is worth knowing, because it constrains how the
+renderer decides things. Every decision that sets a pixel's value — how far a
+shadow reaches, how a blur reads the zero padding at the edge of the buffer it
+was given, which pixel a mask or clip samples — is made against buffers of the
+same size and position a whole-document render would use, working in document
+coordinates. Only the final composite is confined to the region. A bounded
+effect therefore still receives the content plus its full
+[`Bleed`](effects.md#bounded-effects), clipped to the document, so a blur at the
+region's boundary sees exactly the zero padding it would see in a full render;
+the crop never introduces a seam a full render would not have. An effect that is
+not `Bounded` is run on a document-sized buffer, as it always is.
+
+The result is bit-identical, not merely close: the pixels a region render writes
+are the same floats a whole-document render writes, because the crop changes only
+how much is written, never how a pixel is computed.
+
 ## Layer content and origin
 
 A layer's `Content` can be any size. `Origin` is the document position of its
@@ -107,13 +151,16 @@ into it, and both clip anything falling outside the document.
 
 ### Memory
 
-Isolated groups still use a document-sized buffer, and a layer with an effect
-that is not `Bounded` is expanded to the document for the render.
+Isolated groups still use a buffer the size of what is being rendered, and a
+layer with an effect that is not `Bounded` is expanded to the document for the
+render. `RenderRegion` shrinks all of these to the region except the last, so a
+small viewport of a large document is cheap whichever of them the stack uses.
 
 Document-sized layers cost memory. Fifty of them on a 4000x4000 document is fifty
 256 MB buffers. A layer with a small `Content` and an `Origin` costs only its own
 size, and for the rest, composite in stages and feed the flattened result back in
-as a single layer.
+as a single layer. To show part of a large document, [render a
+region](#rendering-a-region) rather than the whole thing.
 
 ## Lazy layers
 
@@ -153,8 +200,9 @@ names the position as `layer N` inside `group M` for each level of nesting.
 
 Lazy layers lower the peak because layers are composited in order. A pass-through
 group composites each one onto the output straight away, so the peak is the
-output plus the layer in flight. An isolated group still holds its own
-document-sized buffer for its children.
+output plus the layer in flight. An isolated group still holds its own buffer for
+its children, the size of what is being rendered: the document for `Render`, the
+region for [`RenderRegion`](#rendering-a-region).
 
 ## Opacity
 
@@ -320,3 +368,8 @@ other content.
 - **`Place` overwrites**, it does not composite.
 - **Effect slice order is ignored.** See [stacking order](effects.md#stacking-order).
 - **The clip base is the last non-clipped layer**, and a group resets it.
+- **`RenderRegion` is cropped, not scaled.** The region is in document pixels.
+  Asking for a region that misses the document is an error, not an empty image.
+- **A non-`Bounded` effect still costs the document** inside a region render,
+  because it may write anywhere or depend on where it sits. See
+  [bounded effects](effects.md#bounded-effects).

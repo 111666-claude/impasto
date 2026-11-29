@@ -92,6 +92,10 @@ The third is integer overflow in the `w*h*4` element count, checked in int64
 before `make` ever sees it. All three wrap `ErrDimensions`, so
 `errors.Is(err, raster.ErrDimensions)` identifies the class.
 
+`ValidateDimensions(w, h)` runs the same checks without allocating, for a caller
+that must know a size is safe before it commits to a buffer — a renderer that may
+otherwise touch no pixel at all, for instance.
+
 `MaxDimension` is `1<<16`, or 65536 per edge. That is far larger than anything
 you would composite in practice and far smaller than anything that overflows.
 

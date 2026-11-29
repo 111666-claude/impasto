@@ -1,9 +1,10 @@
 // Package canvas is the orchestration layer most callers import. It assembles
 // layers and groups into a document and flattens the whole stack to a single
-// buffer. Layers carry content, opacity, a blend mode, an optional mask, and a
-// list of non-destructive effects, groups nest layers with pass-through or
-// isolated blending. Everything below this package is usable on its own for
-// callers who only need, say, the blend math.
+// buffer, or just the part of it a rectangle covers. Layers carry content,
+// opacity, a blend mode, an optional mask, and a list of non-destructive
+// effects, groups nest layers with pass-through or isolated blending.
+// Everything below this package is usable on its own for callers who only need,
+// say, the blend math.
 //
 // A layer's content may be smaller than the document. Origin says where its
 // top-left sits, and a zero Origin with document-sized content is the simplest
@@ -12,7 +13,11 @@
 // A layer can also supply its content at the moment it is composited, with Load.
 // Only one loaded buffer is alive at a time, so a document of many large layers
 // no longer holds all of them for the whole render. Render returns the first
-// error a Load reports
+// error a Load reports.
+//
+// RenderRegion flattens just a rectangle of the document, for a viewport that
+// shows part of a large document. It produces exactly the pixels Render would
+// there, while allocating work buffers in proportion to the region
 package canvas
 
 import (
@@ -88,7 +93,8 @@ func Render(doc *Document) (*raster.Buffer, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := renderGroup(&doc.Root, out); err != nil {
+	docRect := image.Rect(0, 0, doc.Width, doc.Height)
+	if err := renderGroup(&doc.Root, out, frame{doc: docRect, rect: docRect}); err != nil {
 		return nil, fmt.Errorf("canvas: %w", err)
 	}
 	return out, nil
@@ -104,18 +110,86 @@ func MustRender(doc *Document) *raster.Buffer {
 	return out
 }
 
-// renderGroup composites a group's children onto backdrop
-func renderGroup(g *Group, backdrop *raster.Buffer) error {
+// RenderRegion flattens only the part of the document that rect covers. The
+// rectangle is in document coordinates and may extend past any edge of the
+// document, it is clipped to it first. The result is exactly the pixels Render
+// would produce there: RenderRegion(doc, r) equals Render(doc) cropped to r.
+//
+// Only what the region needs is allocated. Layer content keeps its own size, and
+// effect and group work buffers grow with the content and the effects' reach,
+// not with the document, so a small viewport of a large document costs memory in
+// proportion to the viewport. A layer whose content and effects cannot reach the
+// region allocates nothing and calls no effect.
+//
+// An invalid document dimension is an error, as it is for Render. A region with
+// no pixels inside the document is an error too, rather than an empty buffer,
+// because raster cannot represent a zero-sized buffer
+func RenderRegion(doc *Document, rect image.Rectangle) (*raster.Buffer, error) {
+	if err := raster.ValidateDimensions(doc.Width, doc.Height); err != nil {
+		return nil, err
+	}
+	docRect := image.Rect(0, 0, doc.Width, doc.Height)
+	region := rect.Intersect(docRect)
+	if region.Empty() {
+		return nil, fmt.Errorf("canvas: region %v has no pixels inside the %dx%d document",
+			rect, doc.Width, doc.Height)
+	}
+	out := raster.MustNewBuffer(region.Dx(), region.Dy())
+	if err := renderGroup(&doc.Root, out, frame{doc: docRect, rect: region}); err != nil {
+		return nil, fmt.Errorf("canvas: %w", err)
+	}
+	return out, nil
+}
+
+// MustRenderRegion is RenderRegion for trusted documents and regions, panicking
+// on an invalid dimension, a region that misses the document, or a Load error
+func MustRenderRegion(doc *Document, rect image.Rectangle) *raster.Buffer {
+	out, err := RenderRegion(doc, rect)
+	if err != nil {
+		panic(err)
+	}
+	return out
+}
+
+// frame is the document area a render is producing. doc is the document's own
+// rectangle, which bounds content and effects exactly as a whole-document render
+// does. rect is the part being produced: the two are equal for Render and rect
+// is the region for RenderRegion. A backdrop holds rect's pixels one for one, so
+// document point p is backdrop pixel p-rect.Min.
+//
+// Every decision that affects a pixel's value uses doc, never rect. Only the
+// final composites are confined to rect. That is what makes a region render
+// bit-identical to the corresponding crop of a whole-document render: the crop
+// changes how much is written, never how a pixel is computed
+type frame struct {
+	doc  image.Rectangle
+	rect image.Rectangle
+}
+
+// min is the document position of the backdrop's top-left pixel
+func (f frame) min() image.Point { return f.rect.Min }
+
+// covers reports whether a document rectangle has any pixel in the frame
+func (f frame) covers(r image.Rectangle) bool {
+	return !r.Intersect(f.rect).Empty()
+}
+
+// renderGroup composites a group's children onto backdrop, which holds fr.rect's
+// pixels
+func renderGroup(g *Group, backdrop *raster.Buffer, fr frame) error {
 	isolated := !g.PassThrough || g.Opacity > 0 && g.Opacity < 1 || g.Mask != nil || g.Mode != blend.Normal
 	if !isolated {
-		return renderChildren(g.Layers, backdrop)
+		return renderChildren(g.Layers, backdrop, fr)
 	}
+	// The children blend among themselves before the group blends as a unit, so
+	// they need a transparent buffer over the frame. Nothing outside the frame can
+	// reach into it through the group, so it is no larger than the backdrop
 	inner := raster.MustNewBuffer(backdrop.Width, backdrop.Height)
-	if err := renderChildren(g.Layers, inner); err != nil {
+	if err := renderChildren(g.Layers, inner, fr); err != nil {
 		return err
 	}
 	if g.Mask != nil {
-		mask.Apply(inner, g.Mask)
+		mask.ApplyAt(inner, g.Mask, fr.min())
 	}
 	blend.Composite(backdrop, inner, g.Mode, opacityOr(g.Opacity))
 	return nil
@@ -124,18 +198,18 @@ func renderGroup(g *Group, backdrop *raster.Buffer) error {
 // renderChildren composites a sequence of nodes onto backdrop, tracking the clip
 // base so clip-to-below layers attach to the layer beneath them. It stops at the
 // first error and reports where in the stack it happened
-func renderChildren(nodes []Node, backdrop *raster.Buffer) error {
+func renderChildren(nodes []Node, backdrop *raster.Buffer, fr frame) error {
 	var clipBase *coverage
 	for i, n := range nodes {
 		switch node := n.(type) {
 		case *Layer:
 			var err error
-			clipBase, err = renderLayer(node, backdrop, clipBase, nextClips(nodes, i))
+			clipBase, err = renderLayer(node, backdrop, fr, clipBase, nextClips(nodes, i))
 			if err != nil {
 				return fmt.Errorf("layer %d: %w", i, err)
 			}
 		case *Group:
-			if err := renderGroup(node, backdrop); err != nil {
+			if err := renderGroup(node, backdrop, fr); err != nil {
 				return fmt.Errorf("group %d: %w", i, err)
 			}
 			// A nested group does not serve as a clip base
@@ -154,19 +228,25 @@ func nextClips(nodes []Node, i int) bool {
 	return ok && next.ClipToBelow
 }
 
-// coverage is an alpha field over a rectangle of the document, zero everywhere
-// outside it. It is what a clip-to-below layer attaches to
+// coverage is what a clip-to-below layer multiplies its content by: a base's
+// alpha, in the base's own pixels, along with the base's mask (the mask is
+// applied before clipping, so it is part of the coverage). It references the
+// base's buffer and mask rather than copying the alpha out, so a document-sized
+// base adds no document-sized working allocation. A zero coverage multiplies
+// everything to nothing
 type coverage struct {
-	rect  image.Rectangle
-	alpha []float32
+	pix    *raster.Buffer
+	origin image.Point
+	mask   mask.Mask
 }
 
-// renderLayer composites one layer with its effects onto backdrop, and returns
-// the coverage a following clip-to-below layer should clip against. It is only
-// built when needBase is set
-func renderLayer(l *Layer, backdrop *raster.Buffer, base *coverage, needBase bool) (*coverage, error) {
+// renderLayer composites one layer with its effects onto backdrop, which holds
+// fr.rect's pixels, and returns the coverage a following clip-to-below layer
+// should clip against. That coverage is built only when needBase is set
+func renderLayer(l *Layer, backdrop *raster.Buffer, fr frame, base *coverage, needBase bool) (*coverage, error) {
 	content, origin := l.Content, l.Origin
-	// A buffer from Load belongs to canvas, so it can be written to in place
+	// A buffer from Load belongs to canvas, so masks and clipping write to it in
+	// place rather than copying it
 	own := false
 	if content == nil && l.Load != nil {
 		var err error
@@ -181,68 +261,160 @@ func renderLayer(l *Layer, backdrop *raster.Buffer, base *coverage, needBase boo
 	if content == nil {
 		return base, nil
 	}
-	doc := image.Rect(0, 0, backdrop.Width, backdrop.Height)
-	if rect := bufferRect(content, origin); !rect.In(doc) {
+	if rect := bufferRect(content, origin); !rect.In(fr.doc) {
 		// Only the part inside the document takes part, as if it were placed there
-		rect = rect.Intersect(doc)
+		rect = rect.Intersect(fr.doc)
 		if rect.Empty() {
-			return layerBase(nil, origin, base, l.ClipToBelow && base != nil, needBase), nil
+			return layerBase(nil, nil, origin, base, l.ClipToBelow && base != nil, needBase), nil
 		}
-		content, origin, own = window(content, origin, rect), rect.Min, true
+		content, origin = window(content, origin, rect), rect.Min
 	}
 
 	clipped := l.ClipToBelow && base != nil
-	// Only masks and clipping write to the content, so the caller's buffer is copied just for those
-	if (l.Mask != nil || clipped) && !own {
-		content, own = content.Clone(), true
-	}
-	if l.Mask != nil {
-		mask.ApplyAt(content, l.Mask, origin)
-	}
-	if clipped {
-		multiplyCoverage(content, origin, base)
-	}
-	next := layerBase(content, origin, base, clipped, needBase)
-
 	op := opacityOr(l.Opacity)
 	sorted := effects.Sort(l.Effects)
+
+	// Where this layer can put a pixel: its content plus what its effects reach.
+	// A bounded effect reaches at most Bleed past the content, and the document
+	// clips that. One that is not Bounded may write anywhere, so its reach is the
+	// whole document. This is computed from doc, not the frame, so it is the same
+	// reach a whole-document render would use
+	bleed, bounded := effects.MaxBleed(sorted)
+	contentRect := bufferRect(content, origin)
+	reach := contentRect
+	if len(sorted) > 0 {
+		if bounded {
+			reach = contentRect.Inset(-bleed).Intersect(fr.doc)
+		} else {
+			reach = fr.doc
+		}
+	}
+	// A layer that cannot reach the frame would write transparent pixels there.
+	// Skipping it leaves the same image and saves its mask, effects and buffers.
+	// The clip chain still has to be maintained: a skipped base has zero coverage
+	// over the frame, which is an empty coverage field
+	//
+	// A layer whose next sibling clips to it is never skipped, even when it is
+	// off the frame. Its alpha outside the frame can feed a clipped layer whose
+	// own effect bleed reaches into the frame, so the coverage has to exist
+	if !needBase && !fr.covers(reach) {
+		return layerBase(nil, nil, origin, base, clipped, needBase), nil
+	}
+
+	// The clip base after this layer is its alpha with the layer's mask folded in.
+	// Rather than materialize a masked copy just to read its alpha, the coverage
+	// carries the content and its mask, and multiplies them at the pixels a
+	// clipped layer writes. A buffer from Load is canvas's and is masked in place,
+	// so in that case the mask is already in the pixels and is not carried
+	baseMask := l.Mask
+	var next *coverage
+	if l.Mask != nil && own {
+		baseMask = nil
+	}
+	if clipped {
+		next = base
+	} else if !needBase {
+		next = nil
+	} else if content == nil {
+		next = &coverage{}
+	} else {
+		next = extractCoverage(content, origin, baseMask)
+	}
+
+	// Masking and clipping write to the content. A buffer from Load is canvas's,
+	// so it is masked in place. Otherwise the mask is applied only to the pixels a
+	// composite or an effect is about to read, and always on a copy: a
+	// document-sized layer costs the region it shows through, not a whole-buffer
+	// copy. The mask and clip are read in document coordinates either way, so the
+	// value is bit-identical to masking the whole buffer
+	maskPixels := func(b *raster.Buffer, at image.Point) {
+		if l.Mask != nil {
+			mask.ApplyAt(b, l.Mask, at)
+		}
+		if clipped {
+			multiplyCoverage(b, at, base)
+		}
+	}
+	if own {
+		maskPixels(content, origin)
+	}
+
 	if len(sorted) == 0 {
-		blend.CompositeRect(backdrop, content, origin, l.Mode, op)
+		masked := l.Mask != nil || clipped
+		switch {
+		case own, !masked:
+			blend.CompositeRect(backdrop, content, origin.Sub(fr.min()), l.Mode, op)
+		default:
+			// Only the part of the content the frame shows is needed to composite.
+			// A base kept alive for its clipping sibling can be off the frame, in
+			// which case it draws nothing here
+			shownRect := contentRect.Intersect(fr.rect)
+			if shownRect.Empty() {
+				return next, nil
+			}
+			shown := window(content, origin, shownRect)
+			maskPixels(shown, shownRect.Min)
+			blend.CompositeRect(backdrop, shown, shownRect.Min.Sub(fr.min()), l.Mode, op)
+		}
 		return next, nil
 	}
 
 	// Effects run on a buffer that covers the content plus whatever they can
-	// reach. One that is not Bounded may write anywhere, so it gets the document
-	bleed, bounded := effects.MaxBleed(sorted)
-	scratchRect := bufferRect(content, origin)
+	// reach, clipped to the document. A bounded effect gets all the room it can
+	// use, so a blur or morphology sees the same zero padding at the buffer edge
+	// that a whole-document render gives it and the frame boundary introduces no
+	// seam. One that is not Bounded gets the document-sized buffer it expects. In
+	// both cases the size and position match a whole-document render exactly
+	scratchRect := fr.doc
 	if bounded {
-		scratchRect = scratchRect.Inset(-bleed).Intersect(doc)
-	} else {
-		scratchRect = doc
+		scratchRect = contentRect.Inset(-bleed).Intersect(fr.doc)
 	}
 	scratch := content
-	if scratchRect != bufferRect(content, origin) {
+	switch {
+	case scratchRect == contentRect && !own && (l.Mask != nil || clipped):
+		// The buffer is the caller's and has to be masked, but its size is already
+		// what the effects need. Copy so the mask never reaches the caller's pixels
+		scratch = content.Clone()
+	case scratchRect != contentRect:
 		scratch = window(content, origin, scratchRect)
+	}
+	if !own {
+		maskPixels(scratch, scratchRect.Min)
 	}
 	var all []effects.Rendered
 	for _, e := range sorted {
 		all = append(all, e.Render(scratch)...)
 	}
 
-	// Behind effects, then the layer, then front effects
-	at := scratchRect.Min
+	// Behind effects, then the layer, then front effects. Each is placed at the
+	// scratch buffer's top-left, shifted into frame coordinates, and blending is
+	// confined to the backdrop by CompositeRect
+	at := scratchRect.Min.Sub(fr.min())
+	region := image.Rect(0, 0, backdrop.Width, backdrop.Height)
 	for _, r := range all {
 		if r.Behind {
-			blend.CompositeRect(backdrop, r.Pixels, at, r.Mode, r.Opacity*op)
+			compositeInside(backdrop, r.Pixels, at, region, r.Mode, r.Opacity*op)
 		}
 	}
-	blend.CompositeRect(backdrop, scratch, at, l.Mode, op)
+	compositeInside(backdrop, scratch, at, region, l.Mode, op)
 	for _, r := range all {
 		if !r.Behind {
-			blend.CompositeRect(backdrop, r.Pixels, at, r.Mode, r.Opacity*op)
+			compositeInside(backdrop, r.Pixels, at, region, r.Mode, r.Opacity*op)
 		}
 	}
 	return next, nil
+}
+
+// compositeInside blends src over dst at the local origin at, skipping the work
+// when src would miss clip entirely. src may be smaller or larger than the
+// buffer the effect was given, so its placement is always clipped rather than
+// assumed to line up
+func compositeInside(dst, src *raster.Buffer, at image.Point, clip image.Rectangle, m blend.Mode, opacity float32) {
+	r := image.Rect(at.X, at.Y, at.X+src.Width, at.Y+src.Height)
+	if r.Intersect(clip).Empty() {
+		return
+	}
+	blend.CompositeRect(dst, src, at, m, opacity)
 }
 
 // wellFormed reports whether a buffer has positive dimensions and the pixel
@@ -253,8 +425,9 @@ func wellFormed(b *raster.Buffer) bool {
 
 // layerBase returns the coverage a clip-to-below layer after this one attaches
 // to. A clipped layer keeps the base it was clipped to. Any other layer becomes
-// the base itself, and a layer with no visible content is an empty one
-func layerBase(content *raster.Buffer, origin image.Point, base *coverage, clipped, needBase bool) *coverage {
+// the base itself, carrying its mask, and a layer with no visible content is an
+// empty one
+func layerBase(l *Layer, content *raster.Buffer, origin image.Point, base *coverage, clipped, needBase bool) *coverage {
 	if clipped {
 		return base
 	}
@@ -264,7 +437,11 @@ func layerBase(content *raster.Buffer, origin image.Point, base *coverage, clipp
 	if content == nil {
 		return &coverage{}
 	}
-	return extractCoverage(content, origin)
+	var m mask.Mask
+	if l != nil {
+		m = l.Mask
+	}
+	return extractCoverage(content, origin, m)
 }
 
 // bufferRect is the document rectangle a buffer covers when placed at origin
@@ -286,15 +463,29 @@ func window(src *raster.Buffer, origin image.Point, rect image.Rectangle) *raste
 }
 
 // multiplyCoverage scales a premultiplied buffer placed at origin by a coverage
-// field, the clip-to-below operation. Pixels outside the field become zero
+// field, the clip-to-below operation. Pixels outside the base, or under a base
+// the base's own mask hides, become zero
 func multiplyCoverage(b *raster.Buffer, origin image.Point, cov *coverage) {
-	cw := cov.rect.Dx()
+	if cov.pix == nil {
+		for i := range b.Pix {
+			b.Pix[i] = 0
+		}
+		return
+	}
+	w := cov.pix.Width
 	for y := 0; y < b.Height; y++ {
+		cy := origin.Y + y - cov.origin.Y
+		inRow := cy >= 0 && cy < cov.pix.Height
+		row := cy * w
 		for x := 0; x < b.Width; x++ {
-			p := image.Pt(origin.X+x, origin.Y+y)
 			var c float32
-			if p.In(cov.rect) {
-				c = cov.alpha[(p.Y-cov.rect.Min.Y)*cw+p.X-cov.rect.Min.X]
+			if cx := origin.X + x - cov.origin.X; inRow && cx >= 0 && cx < w {
+				c = cov.pix.Pix[(row+cx)*4+3]
+			}
+			if c != 0 && cov.mask != nil {
+				// The mask applies in document coordinates, the same way it did to
+				// the base's alpha, so the clipped result is that alpha masked
+				c *= cov.mask.Coverage(origin.X+x, origin.Y+y)
 			}
 			j := (y*b.Width + x) * 4
 			b.Pix[j] *= c
@@ -305,13 +496,10 @@ func multiplyCoverage(b *raster.Buffer, origin image.Point, cov *coverage) {
 	}
 }
 
-// extractCoverage copies a buffer's alpha channel along with where it sits
-func extractCoverage(b *raster.Buffer, origin image.Point) *coverage {
-	out := make([]float32, b.Width*b.Height)
-	for i := range out {
-		out[i] = b.Pix[i*4+3]
-	}
-	return &coverage{rect: bufferRect(b, origin), alpha: out}
+// extractCoverage records a buffer's alpha, where it sits, and the mask that was
+// applied to it, for a clip base
+func extractCoverage(b *raster.Buffer, origin image.Point, m mask.Mask) *coverage {
+	return &coverage{pix: b, origin: origin, mask: m}
 }
 
 // opacityOr defaults a non-positive opacity to fully opaque and clamps above one

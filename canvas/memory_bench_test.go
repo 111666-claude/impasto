@@ -73,6 +73,13 @@ func cardScene(kind sceneKind) *Document {
 // use seen while doing so, which includes the document's own layer buffers. Run
 // it with GOGC=10 so the figure is close to live memory
 func benchPeakHeap(b *testing.B, d *Document) {
+	benchPeakHeapRegion(b, d, image.Rect(0, 0, d.Width, d.Height), false)
+}
+
+// benchPeakHeapRegion is benchPeakHeap for a single rectangle of the document,
+// through RenderRegion when region is set and Render otherwise, so the two can
+// be compared on the same scene
+func benchPeakHeapRegion(b *testing.B, d *Document, rect image.Rectangle, region bool) {
 	if testing.Short() {
 		b.Skip("allocates several GB")
 	}
@@ -101,7 +108,12 @@ func benchPeakHeap(b *testing.B, d *Document) {
 	}()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		var out *raster.Buffer = MustRender(d)
+		var out *raster.Buffer
+		if region {
+			out = MustRenderRegion(d, rect)
+		} else {
+			out = MustRender(d)
+		}
 		_ = out
 	}
 	b.StopTimer()
@@ -122,3 +134,23 @@ func BenchmarkMemoryCardBounded(b *testing.B) { benchPeakHeap(b, cardScene(scene
 // BenchmarkMemoryCardLazy is the bounded scene with every layer built by Load, so
 // only the layer being composited is alive
 func BenchmarkMemoryCardLazy(b *testing.B) { benchPeakHeap(b, cardScene(sceneLazy)) }
+
+// cardViewport is the region a viewer scrolled to the text of the card would ask
+// for: a small window, unlike the whole 3264x4440 document
+var cardViewport = image.Rect(300, 1000, 940, 1480)
+
+// BenchmarkMemoryCardRegionLazy renders just the viewport of the lazy card
+// scene. Compare its time with BenchmarkMemoryCardLazy, which flattens the whole
+// document: the region does no work for layers outside the viewport and holds no
+// document-sized output. Its peak heap is higher than a lone output buffer only
+// because the scene's own document-sized layer content, one layer alive at a
+// time, is counted too; that content is the caller's and is the same either way
+func BenchmarkMemoryCardRegionLazy(b *testing.B) {
+	benchPeakHeapRegion(b, cardScene(sceneLazy), cardViewport, true)
+}
+
+// BenchmarkMemoryCardRegionBounded is the same viewport with the text and icon
+// layers at their own size rather than built by Load
+func BenchmarkMemoryCardRegionBounded(b *testing.B) {
+	benchPeakHeapRegion(b, cardScene(sceneBounded), cardViewport, true)
+}
