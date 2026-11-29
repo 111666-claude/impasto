@@ -26,8 +26,8 @@ import (
 	"github.com/odevine/impasto/raster"
 )
 
-// Node is a layer or a group. The interface is closed to this package's two
-// implementations
+// Node is a layer, a group, or an adjustment. The interface is closed to this
+// package's implementations
 type Node interface {
 	isNode()
 }
@@ -152,18 +152,35 @@ func renderChildren(nodes []Node, backdrop *raster.Buffer) error {
 			}
 			// A nested group does not serve as a clip base
 			clipBase = nil
+		case *Adjustment:
+			if node.enabled() {
+				applyAdjustment(backdrop, node, image.Rect(0, 0, backdrop.Width, backdrop.Height))
+			}
+			// An adjustment changes no layer, so it neither becomes nor clears
+			// the clip base. A clipped layer above it still attaches to the last
+			// layer, whose shape an adjustment cannot change
 		}
 	}
 	return nil
 }
 
-// nextClips reports whether the node after index i is a clip-to-below layer
+// nextClips reports whether the next layer in the stack, skipping any adjustments
+// that draw nothing, is a clip-to-below layer. An adjustment changes no alpha, so
+// it neither breaks nor creates a clip relationship; a clipped layer above one
+// still attaches to the last layer beneath it, as it would without the node
 func nextClips(nodes []Node, i int) bool {
-	if i+1 >= len(nodes) {
-		return false
+	for j := i + 1; j < len(nodes); j++ {
+		switch n := nodes[j].(type) {
+		case *Layer:
+			return n.ClipToBelow
+		case *Adjustment:
+			// Keep looking past an adjustment for the next layer
+			continue
+		default:
+			return false
+		}
 	}
-	next, ok := nodes[i+1].(*Layer)
-	return ok && next.ClipToBelow
+	return false
 }
 
 // coverage is an alpha field over a rectangle of the document, zero everywhere

@@ -161,22 +161,35 @@ func (g *Gradient) applySpread(t float32) float32 {
 // ColorAt returns the premultiplied linear RGBA of the gradient at pixel (x,y),
 // satisfying path.Paint
 func (g *Gradient) ColorAt(x, y int) [4]float32 {
-	if len(g.pos) == 0 {
-		return [4]float32{}
-	}
-	t := g.applySpread(g.param(x, y))
-	sr, sg, sb, op := g.sample(t)
-	// Interpolated color is straight sRGB, convert to linear then premultiply
-	lr := raster.SRGBToLinear(sr)
-	lg := raster.SRGBToLinear(sg)
-	lb := raster.SRGBToLinear(sb)
-	return [4]float32{lr * op, lg * op, lb * op, op}
+	r, gg, b, op := g.Sample(g.param(x, y))
+	return [4]float32{r * op, gg * op, b * op, op}
 }
 
-// sample interpolates straight sRGB color and opacity at parameter t
+// Sample returns the gradient at parameter t as straight linear RGB and its
+// opacity, with Spread applied. t is the gradient's normalized position, the
+// value ColorAt derives from a pixel, so Sample is what a caller who already has
+// a scalar in [0,1] samples with, such as a gradient map using a pixel's
+// luminance. The result is the same color ColorAt returns at a point whose
+// parameter is t, once the RGB is premultiplied by the opacity.
+//
+// Stops interpolate in sRGB, as they do for ColorAt. Where two stops share a
+// position the later one's color applies at exactly that parameter, and the
+// color jumps between the two as t crosses it. An empty gradient returns zero
+// color and zero opacity
+func (g *Gradient) Sample(t float32) (red, green, blue, opacity float32) {
+	if len(g.pos) == 0 {
+		return 0, 0, 0, 0
+	}
+	sr, sg, sb, op := g.sample(g.applySpread(t))
+	return raster.SRGBToLinear(sr), raster.SRGBToLinear(sg), raster.SRGBToLinear(sb), op
+}
+
+// sample interpolates straight sRGB color and opacity at parameter t. The
+// comparisons at the ends are strict so that every position resolves the same
+// way: a t equal to a shared stop position takes the later of the stops there
 func (g *Gradient) sample(t float32) (r, gg, b, op float32) {
 	n := len(g.pos)
-	if t <= g.pos[0] {
+	if t < g.pos[0] {
 		return g.r[0], g.g[0], g.b[0], g.op[0]
 	}
 	if t >= g.pos[n-1] {

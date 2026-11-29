@@ -4,10 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
 
 	"github.com/odevine/impasto/blend"
 	"github.com/odevine/impasto/canvas"
+	"github.com/odevine/impasto/gradient"
 	"github.com/odevine/impasto/mask"
+	"github.com/odevine/impasto/path"
 	"github.com/odevine/impasto/raster"
 )
 
@@ -223,4 +226,35 @@ func fill(w, h int, r, g, b, a float32) *raster.Buffer {
 		buf.Pix[i], buf.Pix[i+1], buf.Pix[i+2], buf.Pix[i+3] = r, g, b, a
 	}
 	return buf
+}
+
+// An Adjustment maps the already-composited backdrop's luminance through a
+// gradient, Photoshop's Gradient Map. It is a node in the stack, so it sees only
+// what is beneath it and leaves the layers above untouched. A backdrop of black,
+// half gray and white takes the gradient's colors at positions 0, 0.5 and 1
+func ExampleAdjustment() {
+	const w, h = 3, 1
+	backdrop := raster.MustNewBuffer(w, h)
+	for x, v := range []float32{0, 0.5, 1} {
+		backdrop.Set(x, 0, raster.SRGBToLinear(v), raster.SRGBToLinear(v), raster.SRGBToLinear(v), 1)
+	}
+	ramp := gradient.New(gradient.Linear, gradient.Pad, path.Point{}, path.Point{X: 1}, []gradient.Stop{
+		{Pos: 0, Color: color.NRGBA{R: 255, A: 255}, Opacity: 1},
+		{Pos: 0.5, Color: color.NRGBA{G: 255, A: 255}, Opacity: 1},
+		{Pos: 1, Color: color.NRGBA{B: 255, A: 255}, Opacity: 1},
+	})
+
+	doc := &canvas.Document{Width: w, Height: h, Root: canvas.Group{PassThrough: true, Layers: []canvas.Node{
+		&canvas.Layer{Content: backdrop},
+		&canvas.Adjustment{Gradient: ramp},
+	}}}
+	out := canvas.MustRender(doc)
+	for x := 0; x < w; x++ {
+		r, g, b, _ := out.At(x, 0)
+		fmt.Printf("key %.1f maps to r=%.2f g=%.2f b=%.2f\n", []float64{0, 0.5, 1}[x], r, g, b)
+	}
+	// Output:
+	// key 0.0 maps to r=1.00 g=0.00 b=0.00
+	// key 0.5 maps to r=0.00 g=1.00 b=0.00
+	// key 1.0 maps to r=0.00 g=0.00 b=1.00
 }

@@ -111,3 +111,78 @@ func TestGradientAsPaint(t *testing.T) {
 		t.Errorf("gradient fill should be opaque: %v", a)
 	}
 }
+
+// TestSampleMatchesColorAt checks that Sample, the entry point a gradient map
+// uses to read a ramp by a scalar, returns the same color ColorAt returns at the
+// pixel whose parameter is that scalar. The pixels are sampled at their centers,
+// so this compares the scalar at a pixel's own center parameter to ColorAt
+func TestSampleMatchesColorAt(t *testing.T) {
+	stops := []Stop{
+		{Pos: 0, Color: color.NRGBA{R: 255, A: 255}, Opacity: 1},
+		{Pos: 0.4, Color: color.NRGBA{G: 255, A: 255}, Opacity: 0.6},
+		{Pos: 0.7, Color: color.NRGBA{B: 255, A: 255}, Opacity: 1},
+		{Pos: 1, Color: color.White, Opacity: 0.3},
+	}
+	g := New(Linear, Pad, path.Point{X: 0, Y: 0}, path.Point{X: 100, Y: 0}, stops)
+	for x := 0; x < 100; x++ {
+		// Pixel x is sampled at x+0.5, so its parameter along a [0,100] axis is
+		// (x+0.5)/100
+		pr, pg, pb, pop := g.Sample((float32(x) + 0.5) / 100)
+		want := [4]float32{pr * pop, pg * pop, pb * pop, pop}
+		if got := g.ColorAt(x, 0); got != want {
+			t.Fatalf("x=%d: Sample gives %v, ColorAt gives %v", x, want, got)
+		}
+	}
+}
+
+// TestSampleAppliesSpread checks that Sample applies the gradient's Spread, so a
+// scalar outside [0,1] reads the ramp the same way a point outside the axis does
+func TestSampleAppliesSpread(t *testing.T) {
+	stops := []Stop{
+		{Pos: 0, Color: color.Black, Opacity: 1},
+		{Pos: 1, Color: color.White, Opacity: 1},
+	}
+	pad := New(Linear, Pad, path.Point{}, path.Point{X: 10}, stops)
+	rep := New(Linear, Repeat, path.Point{}, path.Point{X: 10}, stops)
+	// Pad holds the end colors: below range is black, above is white
+	if loR, _, _, _ := pad.Sample(-0.5); loR != 0 {
+		t.Errorf("Pad below the range = %v, want the black start", loR)
+	}
+	if hiR, _, _, _ := pad.Sample(1.5); hiR != 1 {
+		t.Errorf("Pad above the range = %v, want the white end", hiR)
+	}
+	// Repeat folds the parameter back in, so halfway past one repeat is the
+	// ramp's own midpoint again: sRGB 128, linear 0.214
+	const mid = 0.21404114
+	if r, _, _, _ := rep.Sample(1.5); math.Abs(float64(r-mid)) > 1e-6 {
+		t.Errorf("Repeat at 1.5 = %v, want the midpoint %v", r, mid)
+	}
+	if r, _, _, _ := rep.Sample(-0.5); math.Abs(float64(r-mid)) > 1e-6 {
+		t.Errorf("Repeat at -0.5 = %v, want the midpoint %v", r, mid)
+	}
+}
+
+// TestSampleSharedStopTakesLaterStop checks the tie rule at a shared position.
+// The later stop's color applies at exactly the shared parameter, and the color
+// jumps there, so a hard stop is a one-point discontinuity rather than a fuzzy
+// transition
+func TestSampleSharedStopTakesLaterStop(t *testing.T) {
+	g := New(Linear, Pad, path.Point{}, path.Point{X: 1}, []Stop{
+		{Pos: 0, Color: color.NRGBA{B: 255, A: 255}, Opacity: 1},
+		{Pos: 0.5, Color: color.NRGBA{B: 255, A: 255}, Opacity: 1},
+		{Pos: 0.5, Color: color.NRGBA{R: 255, A: 255}, Opacity: 1},
+		{Pos: 1, Color: color.NRGBA{R: 255, A: 255}, Opacity: 1},
+	})
+	// At the stop itself the later red stop wins
+	if r, _, b, _ := g.Sample(0.5); r != 1 || b != 0 {
+		t.Errorf("Sample(0.5) = red %v blue %v, want the later red stop", r, b)
+	}
+	// Just below, the interval is blue to blue, so the transition is exact
+	if r, _, b, _ := g.Sample(0.49); r != 0 || b != 1 {
+		t.Errorf("Sample(0.49) = red %v blue %v, want blue", r, b)
+	}
+	// And just above it is the red span
+	if r, _, b, _ := g.Sample(0.51); r != 1 || b != 0 {
+		t.Errorf("Sample(0.51) = red %v blue %v, want red", r, b)
+	}
+}

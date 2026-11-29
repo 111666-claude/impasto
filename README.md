@@ -56,7 +56,7 @@ Lower layers never import higher ones, so each package works on its own.
 | `gradient` | Linear, radial, angle, reflected, and diamond gradients with per-stop opacity                      |
 | `blur`     | 3-pass box blur as a separable Gaussian approximation                                              |
 | `effects`  | The declarative layer styles                                                                       |
-| `canvas`   | Layer stack, groups, and `Render`                                                                  |
+| `canvas`   | Layer stack, groups, gradient-map adjustments, and `Render`                                        |
 
 Most callers import only `canvas`.
 
@@ -117,7 +117,7 @@ the obvious thing might be the wrong thing.
 | [gradient](docs/gradient.md) | The five geometries, stops, opacity, spread modes        |
 | [blur](docs/blur.md)         | The three-box Gaussian approximation, sigma vs radius    |
 | [effects](docs/effects.md)   | The eight layer styles, their parameters, stacking order |
-| [canvas](docs/canvas.md)     | Documents, layers, groups, clipping, rendering           |
+| [canvas](docs/canvas.md)     | Documents, layers, groups, adjustments, clipping, rendering |
 
 New to the library? Read [canvas](docs/canvas.md), then
 [raster](docs/raster.md).

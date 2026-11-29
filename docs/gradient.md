@@ -144,6 +144,25 @@ surprises people writing exact-value tests. The end colors are approached, not
 reached. If you need the exact endpoint color, extend the gradient geometry a
 half-pixel past the region you are filling.
 
+### Sampling by a scalar
+
+```go
+r, g, b, opacity := g.Sample(t float32)
+```
+
+`Sample` reads the ramp at a parameter you already have, rather than at a pixel.
+It applies the gradient's `Spread`, interpolates in sRGB, and returns the color
+as straight linear RGB with the opacity at that point. `ColorAt(x, y)` is
+`Sample` of the pixel's own parameter, so the two agree point for point. It is
+what [`canvas.Adjustment`](canvas.md#adjustments) uses: the luminance it computes
+for a pixel is the scalar, and the ramp is read there and written back as the
+pixel's new color.
+
+Where two stops share a position, the later stop's color applies exactly at that
+parameter, and the color jumps there. That is what makes a hard stop hard for a
+gradient map.
+
+
 ## Gotchas
 
 - **Set `Opacity` explicitly.** The zero value is fully transparent, and the
@@ -153,4 +172,5 @@ half-pixel past the region you are filling.
 - **`Render` overwrites.** It does not composite.
 - **Sampling is at pixel centers.** Endpoints are approached, not reached.
 - **Stops are sorted for you**, so you may pass them in any order, but equal
-  positions resolve in the order listed.
+  positions resolve in the order listed. The later of two stops at the same
+  position applies at that exact parameter.

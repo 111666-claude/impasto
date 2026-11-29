@@ -1,0 +1,19 @@
+{
+  "root": "/home/real666/feedback/uid331",
+  "B": "/home/real666/feedback/uid331",
+  "sha": "24f61ec8ca9588d3974ba90d74d4c0f553e62e49",
+  "wslDistro": "Ubuntu-26.04",
+  "source": {
+    "owner": "odevine",
+    "repo": "impasto",
+    "sha": "24f61ec8ca9588d3974ba90d74d4c0f553e62e49",
+    "snapshotUrl": "https://github.com/odevine/impasto/commit/24f61ec8ca9588d3974ba90d74d4c0f553e62e49",
+    "snapshotRepoUrl": "https://github.com/odevine/impasto.git"
+  },
+  "fork": {
+    "owner": "111666-claude",
+    "repo": "impasto",
+    "cloneUrl": "https://github.com/111666-claude/impasto.git"
+  },
+  "at": "2026-11-29T19:23:02.592Z"
+}

@@ -1,0 +1,25 @@
+{
+  "uid": "331",
+  "harness": "Claude Code",
+  "snapshotUrl": "https://github.com/111666-claude/aseprite/commit/f4621ea0c8bb3429617b8a5b9b68fdfd0ed4840d",
+  "snapshotProvided": true,
+  "harnessVersion": "2.1.322 (Claude Code)",
+  "operatingSystem": "Ubuntu 26.04.1 LTS",
+  "operatingSystemCell": [
+    "MacOS/Linux"
+  ],
+  "outputDirectory": "/home/real666/feedback/uid331",
+  "wslDistro": "Ubuntu-26.04",
+  "B": {
+    "success": true,
+    "side": "B",
+    "distro": "Ubuntu-26.04",
+    "sessionId": "8b60b951-7a52-49cc-8f51-457305598baa",
+    "turnId": "da244042-8879-43e9-a01f-e9f9cd91e96c",
+    "commitSha": "1fdc5c4671637c55f728f492626669e6051d29df",
+    "commitUrl": "https://github.com/111666-claude/aseprite/commit/1fdc5c4671637c55f728f492626669e6051d29df",
+    "remoteBranch": "331-B-d9edfaf3-4e13-4389-8cf0-bff9753b8bcf",
+    "tracePath": "/home/real666/feedback/uid331/artifacts/trace.jsonl",
+    "attempts": 1
+  }
+}

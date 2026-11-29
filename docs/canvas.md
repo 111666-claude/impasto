@@ -35,8 +35,10 @@ type Layer struct {
 }
 ```
 
-`Node` is a closed interface: a node is a `*Layer` or a `*Group`, and nothing
-else. Layers composite bottom to top in slice order, exactly as they read.
+`Node` is a closed interface: a node is a `*Layer`, a `*Group`, or an
+`*Adjustment`, and nothing else. Layers composite bottom to top in slice order,
+exactly as they read. An adjustment reads the backdrop beneath it and recolors
+it, and never draws anything of its own; see [adjustments](#adjustments).
 
 ## Rendering
 
@@ -273,6 +275,68 @@ This lives in `canvas` rather than [`mask`](mask.md#what-is-not-here) because it
 is a compositing-order rule: its coverage depends on the layer stack, which a
 `Mask` has no access to.
 
+An [adjustment](#adjustments) between a base and a clipped layer does not break
+the clip. It changes no layer's alpha, so the clipped layer still attaches to
+the last layer beneath both of them.
+
+## Adjustments
+
+An `Adjustment` recolors the pixels already composited beneath it by mapping
+their luminance through a gradient. It is Photoshop's Gradient Map, and it is a
+node so it sits anywhere in a stack.
+
+```go
+&canvas.Adjustment{
+    Gradient: ramp,      // a *gradient.Gradient
+    Opacity:  1,         // 0 or omitted means fully opaque
+    Mask:     mask,      // optional, in document coordinates
+}
+```
+
+A layer's `Content`, `Load`, `Image` and effects describe what it draws. An
+adjustment draws nothing: it reads the backdrop the renderer has built so far,
+replaces each pixel's color, and moves on. The layers above it are composited
+afterwards and are not changed by it, so the stack reads exactly as it looks. Put
+the adjustment above the layers whose colors it should map and below the layers
+that should stay as they are.
+
+The key is the pixel's **luminance**, the ISO 32000-2 weighted sum
+`0.3 R + 0.59 G + 0.11 B` of its straight, non-premultiplied sRGB color. That key
+is a position in `[0,1]` along the gradient, and the gradient's color there
+replaces the pixel's color. Because the key is exact, a hard stop in the gradient
+is a hard edge in the result: pixels either side of the stop take the two colors,
+with no smear between them.
+
+The alpha channel is copied through untouched. A transparent pixel stays
+transparent, a half-transparent one stays half-transparent, and a mask or a clip
+that shaped the backdrop is preserved. The gradient's per-stop opacity still
+applies, scaling how much of the mapped color lands at each point on the ramp; a
+stop with `Opacity` 0 leaves that luminance range as it was. The adjustment's own
+`Opacity` scales the whole mapping, and `Mask` gates it, both the way they do on
+a layer.
+
+An adjustment composites `Normal` over the backdrop by construction. It has no
+source color of its own, so there is no mode for it to blend with, and the field
+is deliberately absent rather than present and ignored.
+
+A nil `Gradient` means the node is not enabled and leaves every pixel byte for
+byte as it was. A document that never adds an adjustment renders exactly as it
+did before this node existed.
+
+Inside an **isolated group** an adjustment maps the group's own composite, which
+starts transparent, so it has nothing to map until the group has drawn
+something beneath it. In a pass-through group, as at the root, it sees the
+backdrop of everything below the group, as its children do.
+
+```go
+Layers: []canvas.Node{
+    &canvas.Layer{Content: photo},             // the original
+    &canvas.Adjustment{Gradient: brandRamp},   // brand colors by luminance
+    &canvas.Layer{Content: caption},           // composited after, unchanged
+}
+```
+
+
 ## How a layer renders
 
 Worth knowing in order, because it explains most ordering questions:
@@ -291,6 +355,9 @@ Worth knowing in order, because it explains most ordering questions:
 7. **Composite behind-effects** (shadows, outer glow) onto the backdrop.
 8. **Composite the layer** with its own mode and opacity.
 9. **Composite front-effects** (everything else) on top.
+
+An [adjustment](#adjustments) skips all of this. It has no content to load,
+copy, mask or extend, so it maps the backdrop in one pass and returns.
 
 Two consequences fall out of this. Effects see the layer's content *after*
 masking, so a mask reshapes the shadow too. And effect opacity is multiplied by
@@ -363,4 +430,8 @@ other content.
   [groups](#groups).
 - **`Place` overwrites**, it does not composite.
 - **Effect slice order is ignored.** See [stacking order](effects.md#stacking-order).
-- **The clip base is the last non-clipped layer**, and a group resets it.
+- **The clip base is the last non-clipped layer**, and a group resets it. An
+  adjustment between them does not.
+- **An adjustment is not a layer.** It has no content, mode, or effects, and it
+  maps what is below it. Put it where you want its effect, not where its "shape"
+  would be.
