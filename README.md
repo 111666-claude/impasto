@@ -116,7 +116,7 @@ the obvious thing might be the wrong thing.
 | [path](docs/path.md)         | Bezier construction, fill rules, anti-aliasing, stroking |
 | [gradient](docs/gradient.md) | The five geometries, stops, opacity, spread modes        |
 | [blur](docs/blur.md)         | The three-box Gaussian approximation, sigma vs radius    |
-| [effects](docs/effects.md)   | The eight layer styles, their parameters, stacking order |
+| [effects](docs/effects.md)   | The layer styles and displacement, their parameters, stacking order |
 | [canvas](docs/canvas.md)     | Documents, layers, groups, clipping, rendering           |
 
 New to the library? Read [canvas](docs/canvas.md), then
@@ -135,7 +135,7 @@ effect, and gradient with the image beside it.
 | ----------------------------------- | ------------------------------------------------------------- |
 | [`blendmodes`](examples/blendmodes) | All 16 blend modes as a chart                                 |
 | [`gradients`](examples/gradients)   | The five gradient types plus a transparency fade              |
-| [`effects`](examples/effects)       | The eight layer styles on a badge                             |
+| [`effects`](examples/effects)       | The layer styles on a badge                                    |
 | [`paths`](examples/paths)           | Stroke caps, joins, dashes, fill rules, and beziers           |
 | [`showcase`](examples/showcase)     | A poster combining gradients, masks, groups, and every effect |
 | [`banner`](examples/banner)         | The README banner at the top of this page                     |
@@ -194,7 +194,7 @@ release PR tags a semver version and publishes a GitHub Release.
 
 ## Status
 
-Seven of the eight effects are built to spec-level accuracy. Bevel and emboss is
+Seven of the paint effects are built to spec-level accuracy. Bevel and emboss is
 close-and-configurable rather than pixel-exact, by design: it is the one effect
 with no clean public spec, so it derives a normal map from the layer's alpha and
 applies a directional lighting model. Expect it to keep iterating against real

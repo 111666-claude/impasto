@@ -267,13 +267,29 @@ func renderLayer(l *Layer, backdrop *raster.Buffer, base *coverage, needBase boo
 	if scratchRect != bufferRect(content, origin) {
 		scratch = window(content, origin, scratchRect)
 	}
+
+	at := scratchRect.Min
+	// Content effects rewrite the layer's own pixels, before the paint effects
+	// and the layer itself are composited, so opacity and blend mode apply to
+	// whatever they produce. A transformed layer also supplies the coverage a
+	// clip-to-below layer attaches to
+	warped := false
+	for _, e := range sorted {
+		if ce, ok := effects.AsContentEffect(e); ok {
+			scratch = ce.Apply(scratch)
+			warped = true
+		}
+	}
+	if warped && needBase && !clipped {
+		next = extractCoverage(scratch, at)
+	}
+
 	var all []effects.Rendered
 	for _, e := range sorted {
 		all = append(all, e.Render(scratch)...)
 	}
 
 	// Behind effects, then the layer, then front effects
-	at := scratchRect.Min
 	for _, r := range all {
 		if r.Behind {
 			blend.CompositeRect(backdrop, r.Pixels, at, r.Mode, r.Opacity*op)

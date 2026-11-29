@@ -1,8 +1,8 @@
 # effects
 
-`effects` implements the eight Photoshop layer styles as declarative data. An
-effect is a parameter struct rather than an imperative pixel call, which makes
-it composable, serializable, and testable on its own.
+`effects` implements Photoshop's layer styles as declarative data. An effect is
+a parameter struct rather than an imperative pixel call, which makes it
+composable, serializable, and testable on its own.
 
 ```go
 import "github.com/odevine/impasto/effects"
@@ -42,6 +42,7 @@ Effects composite in Photoshop's fixed order regardless of the order you list
 them:
 
 ```
+-1  DisplaceMap    (content transform, applied before everything else)
 0  DropShadow       (behind)
 1  OuterGlow        (behind)
 2  ColorOverlay
@@ -81,7 +82,7 @@ sensible zero value.
 
 **Distances and radii are pixels.** Angles are radians.
 
-## The eight effects
+## The paint effects
 
 ### DropShadow
 
@@ -218,6 +219,55 @@ close-and-configurable rather than pixel-exact against Photoshop. It is expected
 to iterate against real reference renders. Treat its parameters as a lighting
 model to tune, not a spec to match.
 
+## Content effects
+
+Most effects add pixels beside the layer's own ones. A **content effect**
+implements `Apply(*raster.Buffer) *raster.Buffer` instead and rewrites where the
+layer's pixels land:
+
+```go
+type ContentEffect interface {
+    Apply(layer *raster.Buffer) *raster.Buffer
+}
+```
+
+`canvas` applies every content effect to the masked content *before* rendering
+the ordinary effects and compositing the layer, so the layer's opacity, mask,
+clip and blend mode act on the transformed result, and other effects see the
+transformed content. `Apply` never writes to its input; a no-op returns the
+input buffer unchanged, which keeps a zero-strength displacement bit-identical
+to a layer without it.
+
+### DisplaceMap
+
+```go
+&effects.DisplaceMap{
+    Map:      m,            // an image.Image, top-left aligned with the layer
+    ScaleX:   8, ScaleY: 4, // pixel strengths for the red and green channels
+    Sampling: effects.Bilinear,
+}
+```
+
+A flowing grayscale displacement map warps the layer by resampling it at
+coordinates shifted per pixel. The map's **red channel drives the horizontal
+shift and its green channel the vertical shift** (a `Gray` or `Gray16` image
+drives both). Code 128 is neutral, 0 shifts by minus the strength and 255 by
+plus it, piecewise-linear between those codes, so negative strengths reverse
+the direction.
+
+| Aspect                | Behavior                                                                          |
+| --------------------- | --------------------------------------------------------------------------------- |
+| Sampling              | `Nearest` (the zero value) moves whole pixels; `Bilinear` blends four neighbors   |
+| Out-of-range samples  | Transparent black, never clamped or wrapped, so a warp pulls transparency in      |
+| Map smaller than layer| Covered pixels warp; the rest keep their position                                 |
+| Map larger than layer | Only the region overlapping the layer is read; the map itself is never modified   |
+| Nil or empty map      | No-op, the input buffer is returned unchanged                                     |
+| Non-finite strength   | A NaN or Inf strength makes that axis neutral; both non-finite is a full no-op    |
+| Bleed                 | Zero: output never leaves the layer's rectangle, only samples can                 |
+
+The output stays premultiplied linear, so semi-transparent edges warp and blend
+correctly, and neither the layer buffer nor the map image is ever written to.
+
 ## Choke and Spread
 
 Both are morphological operations on the coverage field, applied before the
@@ -280,4 +330,7 @@ blur radius.
 - **`StrokeCenter` reaches `Width/2` per side**, unlike the other alignments.
 - **Morphology radii round to integers.** Sub-pixel `Choke`, `Spread`, and stroke
   `Width` values quantize.
+- **A displacement map is a content transform, not a paint effect.** It runs
+  before everything else and returns no `Rendered` contribution; out-of-range
+  samples come in transparent rather than clamping.
 - **Bevel is not pixel-exact** against Photoshop, by design.

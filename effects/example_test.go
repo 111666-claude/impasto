@@ -2,6 +2,7 @@ package effects_test
 
 import (
 	"fmt"
+	"image"
 	"image/color"
 	"math"
 
@@ -118,6 +119,37 @@ func ExampleOuterGlow() {
 	// Output:
 	// default mode: Screen
 	// renders behind: true
+}
+
+// A displacement map rewrites where the layer's own pixels land instead of
+// adding a contribution, so Apply hands back a transformed buffer rather than a
+// Rendered list. Canvas calls it for you when it is listed among a layer's
+// effects
+func ExampleDisplaceMap() {
+	layer := solidSquare(8, 8, 2, 2, 4, 4)
+
+	// A constant code of 255 at strength 1 shifts every sample one pixel
+	m := image.NewNRGBA(image.Rect(0, 0, 8, 8))
+	for i := 0; i < len(m.Pix); i += 4 {
+		m.Pix[i] = 255
+		m.Pix[i+1] = 128 // neutral on the vertical axis
+		m.Pix[i+3] = 255
+	}
+
+	displace := &effects.DisplaceMap{Map: m, ScaleX: 1, ScaleY: 1}
+	out := displace.Apply(layer)
+
+	// A pixel that was opaque now pulls its content from one column left
+	_, _, _, shifted := out.At(3, 4)
+	// The vacated left edge of the square pulls from outside and is transparent
+	_, _, _, vacated := out.At(2, 4)
+	fmt.Printf("shifted edge alpha: %.1f\n", shifted)
+	fmt.Printf("vacated edge alpha: %.1f\n", vacated)
+	fmt.Printf("render contributions: %d\n", len(displace.Render(layer)))
+	// Output:
+	// shifted edge alpha: 1.0
+	// vacated edge alpha: 0.0
+	// render contributions: 0
 }
 
 // solidSquare returns a buffer with an opaque white rectangle in it

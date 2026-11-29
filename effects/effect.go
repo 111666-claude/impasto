@@ -22,6 +22,22 @@ type Effect interface {
 	Render(layer *raster.Buffer) []Rendered
 }
 
+// ContentEffect rewrites the layer's own content instead of adding a
+// contribution beside it. Canvas applies every ContentEffect to the masked
+// content before rendering the ordinary effects and compositing the layer, so
+// the layer's opacity, mask, clip and blend mode act on the transformed result.
+// Apply must not write to its input: it returns the transformed buffer, which
+// may be the input itself when the effect is a no-op.
+type ContentEffect interface {
+	Apply(layer *raster.Buffer) *raster.Buffer
+}
+
+// AsContentEffect reports whether e is a ContentEffect, returning it when so
+func AsContentEffect(e Effect) (ContentEffect, bool) {
+	c, ok := e.(ContentEffect)
+	return c, ok
+}
+
 // Rendered is an effect's output: the premultiplied pixels plus how canvas
 // should place them. Behind means composite under the layer, otherwise over
 type Rendered struct {
@@ -41,9 +57,13 @@ func Sort(list []Effect) []Effect {
 	return out
 }
 
-// stackOrder maps each effect type to its position, back to front
+// stackOrder maps each effect type to its position, back to front. A content
+// effect such as DisplaceMap sorts ahead of every paint effect because canvas
+// applies it to the content first
 func stackOrder(e Effect) int {
 	switch e.(type) {
+	case *DisplaceMap:
+		return -1
 	case *DropShadow:
 		return 0
 	case *OuterGlow:

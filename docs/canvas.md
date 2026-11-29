@@ -286,16 +286,18 @@ Worth knowing in order, because it explains most ordering questions:
 3. **Apply the mask**, if any, in document coordinates.
 4. **Clip to below**, if set, or become the clip base for the layers above.
 5. **Sort the effects** into [canonical order](effects.md#stacking-order).
-6. **Render each effect** against the masked content, grown by the effects'
+6. **Apply content effects** such as [displacement](effects.md#displacemap) to
+   the masked content, before any paint effect renders.
+7. **Render each paint effect** against that content, grown by the effects'
    [bleed](effects.md#bounded-effects) or expanded to the document.
-7. **Composite behind-effects** (shadows, outer glow) onto the backdrop.
-8. **Composite the layer** with its own mode and opacity.
-9. **Composite front-effects** (everything else) on top.
+8. **Composite behind-effects** (shadows, outer glow) onto the backdrop.
+9. **Composite the layer** with its own mode and opacity.
+10. **Composite front-effects** (everything else) on top.
 
 Two consequences fall out of this. Effects see the layer's content *after*
-masking, so a mask reshapes the shadow too. And effect opacity is multiplied by
-layer opacity in step 7 and 9, which is what keeps a layer and its effects fading
-together.
+masking, so a mask reshapes the shadow too, and a displacement warps whatever
+the mask left. And effect opacity is multiplied by layer opacity in step 8 and
+10, which is what keeps a layer and its effects fading together.
 
 ## Immutability
 
