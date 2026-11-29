@@ -92,6 +92,29 @@ Coverage is anti-aliased at float32 precision from
 [`path`](path.md#coverage-and-anti-aliasing), so mask edges are as clean as
 filled edges.
 
+#### Feathering
+
+A hard vector edge pasted over a photograph reads as a cut-out. `WithFeather`
+softens it into a distance-based coverage band:
+
+```go
+soft := mask.NewVectorMask(circle, docW, docH, path.NonZero, mask.WithFeather(3))
+```
+
+Coverage is `1` deeper than the radius inside the filled region, `0` farther
+than the radius outside it, and a smoothstep ramp in between, with exactly
+`0.5` on the path outline itself. The feather is two-sided, so inner holes
+soften the same way as the outer silhouette, and the fill rule decides which
+side of every edge is inside. `WithFeather(0)` — the default — rasterizes the
+path exactly as before, anti-aliasing included, so existing masks are
+pixel-identical. Negative and non-finite radii are treated as zero rather than
+panicking.
+
+The feather measures Euclidean distance from each pixel center to the path's
+flattened edges, not a blurred hard mask: sharp corners round off on a true
+radius, and the flat `1`/`0` interiors are left untouched instead of being
+globally softened.
+
 ### FuncMask
 
 Coverage computed rather than stored.

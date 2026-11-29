@@ -137,6 +137,27 @@ viewport contributes full coverage to column 0. The accumulator carries two
 guard columns so an edge landing on the right border cannot bleed into the next
 row.
 
+### Feathered coverage
+
+```go
+soft := p.FeatherCoverage(w, h int, rule FillRule, radius, tol float32) []float32
+```
+
+`Coverage` answers "what fraction of this pixel is inside the fill".
+`FeatherCoverage` answers a different question: how far is the pixel center
+from the boundary? It builds an exact signed distance field to the flattened
+edges — the point-to-segment Euclidean distance, with the inside/outside sign
+resolved by a winding or parity ray cast under the same fill rule — and maps
+it through a smoothstep band of total width `2*radius` centered on the
+outline. Deep inside stays `1`, far outside stays `0`, the boundary itself is
+exactly `0.5`, and both outer silhouettes and inner holes soften together.
+
+A non-positive or non-finite `radius` returns the plain `Coverage` buffer, so
+the hard and soft paths share one result at the zero-radius default.
+Classification and nearest-edge search run over a per-row crossing table and a
+segment grid, so cost stays proportional to the raster size rather than the
+segment count.
+
 ## Stroking
 
 ```go

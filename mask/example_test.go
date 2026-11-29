@@ -45,6 +45,24 @@ func ExampleNewVectorMask() {
 	// corner: 0.00
 }
 
+// WithFeather turns the hard edge into a two-sided distance ramp: 1 deep
+// inside, 0 far outside, 0.5 on the outline itself
+func ExampleNewVectorMask_feather() {
+	// Left edge of the fill lands on x=10; pixel centers are at x+0.5
+	rect := path.New().Rect(10, 0, 20, 20)
+	m := mask.NewVectorMask(rect, 20, 20, path.NonZero, mask.WithFeather(2))
+
+	fmt.Printf("inside  (x=10): %.3f\n", m.Coverage(10, 10))
+	fmt.Printf("outside (x=9):  %.3f\n", m.Coverage(9, 10))
+	fmt.Printf("deep    (x=17): %.2f\n", m.Coverage(17, 10))
+	fmt.Printf("far     (x=0):  %.2f\n", m.Coverage(0, 10))
+	// Output:
+	// inside  (x=10): 0.684
+	// outside (x=9):  0.316
+	// deep    (x=17): 1.00
+	// far     (x=0):  0.00
+}
+
 // Multi combines masks by multiplying their coverage, which is what a layer
 // carrying both a raster and a vector mask does
 func ExampleMulti() {

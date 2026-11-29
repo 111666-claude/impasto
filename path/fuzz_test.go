@@ -13,6 +13,22 @@ func FuzzRasterize(f *testing.F) {
 		// Must not panic or hang on a small raster
 		p.Coverage(32, 32, NonZero, DefaultTolerance)
 		p.Coverage(32, 32, EvenOdd, DefaultTolerance)
+		// The feather path runs different machinery (crossing table, segment
+		// grid, ring search); a radius beyond the raster forces the fallback
+		// branch and an in-band one exercises the early stops
+		for _, r := range []float32{0.25, 64} {
+			for _, rule := range []FillRule{NonZero, EvenOdd} {
+				soft := p.FeatherCoverage(32, 32, rule, r, DefaultTolerance)
+				if len(soft) != 32*32 {
+					t.Fatalf("feather length = %d want %d", len(soft), 32*32)
+				}
+				for i, c := range soft {
+					if c < 0 || c > 1 || c != c {
+						t.Fatalf("feather pixel %d out of range: %v", i, c)
+					}
+				}
+			}
+		}
 	})
 }
 

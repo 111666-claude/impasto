@@ -64,6 +64,44 @@ func TestVectorMask(t *testing.T) {
 	}
 }
 
+// TestFeatheredVectorMask composites a feathered vector mask through the real
+// layer pipeline. The feather band attenuates the top layer continuously, while
+// the deep interior and far exterior keep the hard mask's result
+func TestFeatheredVectorMask(t *testing.T) {
+	bottom := &Layer{Content: fill(20, 20, 0.9, 0, 0, 1), Opacity: 1}
+	// Rectangle edge at x=10, feather radius 2
+	p := path.New().Rect(0, 0, 10, 20)
+	top := &Layer{
+		Content: fill(20, 20, 0, 0, 0.9, 1),
+		Opacity: 1,
+		Mask:    mask.NewVectorMask(p, 20, 20, path.NonZero, mask.WithFeather(2)),
+	}
+	out := MustRender(doc(20, 20, bottom, top))
+
+	// Deep inside the mask: blue top wins, same as the hard mask
+	_, _, bl, _ := out.At(3, 10)
+	if bl < 0.89 {
+		t.Errorf("masked-in region blue = %v want ~0.9", bl)
+	}
+	// Far outside: red bottom wins
+	r, _, _, _ := out.At(17, 10)
+	if r < 0.89 {
+		t.Errorf("masked-out region red = %v want ~0.9", r)
+	}
+	// Edge at x=10: pixel (10,10) center is 0.5px outside: coverage 0.31640625
+	const edgeCov = 0.31640625
+	_, _, bl, _ = out.At(10, 10)
+	wantBlue := float32(0.9 * edgeCov)
+	if math.Abs(float64(bl-wantBlue)) > 1e-4 {
+		t.Errorf("feather band blue = %v want %v", bl, wantBlue)
+	}
+	// A pixel on the inside half of the band reveals more than the outside one
+	_, _, blIn, _ := out.At(9, 10)
+	if blIn <= bl {
+		t.Errorf("inside band blue %v should exceed outside band %v", blIn, bl)
+	}
+}
+
 func TestContentImmutable(t *testing.T) {
 	content := fill(8, 8, 0.5, 0.5, 0.5, 1)
 	before := content.Clone()
