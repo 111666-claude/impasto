@@ -77,6 +77,22 @@ func ExampleStroke() {
 	// Output: outline bounds: (5,45)-(95,55)
 }
 
+// StrokeWidths varies the stroke width from vertex to vertex, which is what a
+// hand-drawn line wants. Here a three-point horizontal line tapers from width 2
+// through 4 to 6, so its half-width is 1, 2, and 3 at the vertices
+func ExampleStrokeWidths() {
+	line := path.New().MoveTo(10, 50).LineTo(50, 50).LineTo(90, 50)
+
+	outline := path.StrokeWidths(line, []float32{2, 4, 6}, path.StrokeStyle{
+		Cap: path.CapButt,
+	})
+
+	minX, minY, maxX, maxY := outline.Bounds()
+	// The widest vertex sets the vertical extent: 3 either side of y=50
+	fmt.Printf("outline bounds: (%.0f,%.0f)-(%.0f,%.0f)\n", minX, minY, maxX, maxY)
+	// Output: outline bounds: (10,47)-(90,53)
+}
+
 // StrokePath strokes and paints in one call, the common case
 func ExampleStrokePath() {
 	dst := raster.MustNewBuffer(100, 100)

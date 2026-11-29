@@ -153,6 +153,7 @@ overlap.
 ```go
 type StrokeStyle struct {
     Width      float32
+    Widths     []float32
     Cap        Cap
     Join       Join
     MiterLimit float32
@@ -163,6 +164,44 @@ type StrokeStyle struct {
 
 The zero value is a hairline butt-capped miter-joined stroke, so set only what
 you care about. A `Width` of zero or less produces an empty path.
+
+### Variable width
+
+A hand-drawn line is not a constant thickness. `StrokeWidths` takes one width
+per path vertex and interpolates linearly between them, so a single subpath can
+taper from thin to thick and back:
+
+```go
+line := path.New().MoveTo(10, 50).LineTo(50, 50).LineTo(90, 50)
+outline := path.StrokeWidths(line, []float32{2, 4, 6}, path.StrokeStyle{
+    Cap: path.CapButt,
+})
+```
+
+The three widths are the full widths at the three vertices, so the line is half
+as wide at the ends of each segment as at the vertex between them. Widths are
+indexed by the path's own vertices, not by flattened points: a curve's many
+flattened points all interpolate between the widths of its two on-curve
+endpoints, and `Close` adds no vertex. If the slice is shorter than the vertex
+count, its last width repeats; extra entries are ignored.
+
+Setting `StrokeStyle.Widths` routes `Stroke` through the same path, so the two
+calls are equivalent:
+
+```go
+path.Stroke(p, path.StrokeStyle{Widths: []float32{2, 4, 6}, Cap: path.CapButt})
+```
+
+Caps, joins, and the miter limit all work as they do at a constant width. With a
+single width the outline is geometrically identical to `Stroke` with that
+`Width`. Dashes are not applied when `Widths` is set, because a dash boundary
+falls between vertices where no width is supplied.
+
+Invalid widths are made safe rather than rejected: a negative, `NaN`, or
+infinite entry becomes zero at that vertex, which paints nothing there. A closed
+subpath whose seam vertex is zero-width opens at the seam instead of folding
+back on itself. Duplicate points are dropped before the width interpolation, so
+they cannot produce a join or a non-finite coordinate.
 
 ### Caps
 

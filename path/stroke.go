@@ -23,7 +23,11 @@ const (
 // StrokeStyle describes a stroke. The zero value is a hairline-width butt-capped
 // miter-joined stroke, so callers only set what they care about
 type StrokeStyle struct {
-	Width      float32
+	Width float32
+	// Widths, when non-empty, gives one width per path vertex instead of the
+	// constant Width. See StrokeWidths for the indexing rules. Dashes are not
+	// applied when Widths is set
+	Widths     []float32
 	Cap        Cap
 	Join       Join
 	MiterLimit float32
@@ -39,6 +43,9 @@ const DefaultMiterLimit = 4
 // segment, a shape per join, a shape per cap) all wound the same way, so nonzero
 // winding unions them cleanly without any edge stitching.
 func Stroke(p *Path, style StrokeStyle) *Path {
+	if len(style.Widths) > 0 {
+		return StrokeWidths(p, style.Widths, style)
+	}
 	hw := style.Width * 0.5
 	if hw <= 0 {
 		return New()
@@ -286,6 +293,12 @@ func emitDisc(out *Path, c Point, r float32) {
 func emitConvex(out *Path, pts []Point) {
 	if len(pts) < 3 {
 		return
+	}
+	for _, p := range pts {
+		if math.IsNaN(float64(p.X)) || math.IsNaN(float64(p.Y)) ||
+			math.IsInf(float64(p.X), 0) || math.IsInf(float64(p.Y), 0) {
+			return
+		}
 	}
 	if signedArea(pts) < 0 {
 		for i, j := 0, len(pts)-1; i < j; i, j = i+1, j-1 {

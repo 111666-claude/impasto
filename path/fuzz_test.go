@@ -1,6 +1,9 @@
 package path
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 // FuzzRasterize throws arbitrary coordinate streams at the fill rasterizer,
 // which is a top spot for panics or infinite loops on degenerate input
@@ -22,6 +25,32 @@ func FuzzStroke(f *testing.F) {
 	f.Fuzz(func(t *testing.T, data []byte, width uint8) {
 		p := pathFromBytes(data)
 		out := Stroke(p, StrokeStyle{Width: float32(width) / 8, Cap: CapRound, Join: JoinRound})
+		out.Coverage(32, 32, NonZero, DefaultTolerance)
+	})
+}
+
+// FuzzStrokeWidths drives the variable-width stroker through degenerate
+// geometry and hostile widths, which is where non-finite coordinates and
+// non-terminating joins would show up
+func FuzzStrokeWidths(f *testing.F) {
+	f.Add([]byte{0, 0, 20, 20, 10, 30}, uint8(4), uint8(8), uint8(0))
+	f.Add([]byte{64, 64, 64, 64}, uint8(0), uint8(0), uint8(0))
+	f.Add([]byte{10, 10, 200, 200, 10, 200}, uint8(2), uint8(255), uint8(128))
+	f.Fuzz(func(t *testing.T, data []byte, w0, w1, w2 uint8) {
+		p := pathFromBytes(data)
+		// Map widths to include zero, large, and mid-range values
+		widths := []float32{
+			float32(w0) / 4,
+			float32(w1) / 4,
+			float32(w2) / 4,
+		}
+		out := StrokeWidths(p, widths, StrokeStyle{Cap: CapRound, Join: JoinRound})
+		for _, pt := range out.pts {
+			if math.IsNaN(float64(pt.X)) || math.IsNaN(float64(pt.Y)) ||
+				math.IsInf(float64(pt.X), 0) || math.IsInf(float64(pt.Y), 0) {
+				t.Fatalf("non-finite point %v from data %v widths %v", pt, data, widths)
+			}
+		}
 		out.Coverage(32, 32, NonZero, DefaultTolerance)
 	})
 }
