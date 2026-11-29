@@ -183,6 +183,54 @@ func TestIdentityAndZeroOpacity(t *testing.T) {
 	}
 }
 
+func TestDestinationOut(t *testing.T) {
+	dst := raster.MustNewBuffer(4, 4)
+	src := raster.MustNewBuffer(4, 4)
+	for i := 0; i < len(dst.Pix); i += 4 {
+		dst.Pix[i], dst.Pix[i+1], dst.Pix[i+2], dst.Pix[i+3] = 0.2, 0.4, 0.8, 0.8
+	}
+	// Left half is fully covered, right half at half coverage. Source color is
+	// deliberately not black: it must be ignored, only alpha punches
+	for y := 0; y < 4; y++ {
+		for x := 0; x < 4; x++ {
+			a := float32(1)
+			if x >= 2 {
+				a = 0.5
+			}
+			src.Set(x, y, 0.9, 0.7, 0.3, a)
+		}
+	}
+
+	DestinationOut(dst, src)
+
+	r, g, b, a := dst.At(0, 0)
+	if r != 0 || g != 0 || b != 0 || a != 0 {
+		t.Errorf("opaque coverage should punch to transparent: %v %v %v %v", r, g, b, a)
+	}
+	r, g, b, a = dst.At(3, 0)
+	want := [4]float32{0.1, 0.2, 0.4, 0.4}
+	got := [4]float32{r, g, b, a}
+	for c := range want {
+		if math.Abs(float64(got[c]-want[c])) > 1e-6 {
+			t.Errorf("half coverage channel %d = %v want %v", c, got[c], want[c])
+		}
+	}
+}
+
+func TestDestinationOutZeroAlphaIsIdentity(t *testing.T) {
+	dst := raster.MustNewBuffer(8, 8)
+	for i := 0; i < len(dst.Pix); i += 4 {
+		dst.Pix[i], dst.Pix[i+1], dst.Pix[i+2], dst.Pix[i+3] = 0.3, 0.4, 0.5, 0.7
+	}
+	before := dst.Clone()
+	DestinationOut(dst, raster.MustNewBuffer(8, 8))
+	for i := range dst.Pix {
+		if dst.Pix[i] != before.Pix[i] {
+			t.Fatalf("zero-alpha source changed pixel %d", i)
+		}
+	}
+}
+
 func TestCompositeDeterministic(t *testing.T) {
 	mk := func() (*raster.Buffer, *raster.Buffer) {
 		d := raster.MustNewBuffer(200, 200)

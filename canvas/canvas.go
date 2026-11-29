@@ -63,12 +63,22 @@ func (*Layer) isNode() {}
 // transparent buffer and then blends that as a unit. A group with opacity below
 // one, a mask, or a non-Normal mode is treated as isolated so those apply to the
 // group as a whole
+//
+// Knockout turns the group into a knockout group. It first clears the pixels
+// already composited beneath it through the group's shape coverage, the alpha
+// the group's children and mask produce before group opacity is applied, and
+// then composites its isolated result into the hole. A half-opaque group over a
+// backdrop therefore shows its own color over transparency rather than a mix
+// with the backdrop, while pixels outside the group's shape keep the backdrop
+// untouched. Knockout implies isolation, including for a pass-through group,
+// and leaves the default behavior unchanged when it is false
 type Group struct {
 	Layers      []Node
 	PassThrough bool
 	Opacity     float32
 	Mode        blend.Mode
 	Mask        mask.Mask
+	Knockout    bool
 }
 
 func (*Group) isNode() {}
@@ -106,7 +116,7 @@ func MustRender(doc *Document) *raster.Buffer {
 
 // renderGroup composites a group's children onto backdrop
 func renderGroup(g *Group, backdrop *raster.Buffer) error {
-	isolated := !g.PassThrough || g.Opacity > 0 && g.Opacity < 1 || g.Mask != nil || g.Mode != blend.Normal
+	isolated := !g.PassThrough || g.Opacity > 0 && g.Opacity < 1 || g.Mask != nil || g.Mode != blend.Normal || g.Knockout
 	if !isolated {
 		return renderChildren(g.Layers, backdrop)
 	}
@@ -116,6 +126,11 @@ func renderGroup(g *Group, backdrop *raster.Buffer) error {
 	}
 	if g.Mask != nil {
 		mask.Apply(inner, g.Mask)
+	}
+	if g.Knockout {
+		// Clear the composited backdrop through the group's shape, the inner
+		// alpha before group opacity, then fill the hole with the group result
+		blend.DestinationOut(backdrop, inner)
 	}
 	blend.Composite(backdrop, inner, g.Mode, opacityOr(g.Opacity))
 	return nil

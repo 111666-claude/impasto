@@ -22,6 +22,7 @@ type Group struct {
     Opacity     float32
     Mode        blend.Mode
     Mask        mask.Mask
+    Knockout    bool
 }
 
 type Layer struct {
@@ -184,6 +185,7 @@ A group is isolated whenever any of these hold:
 - `Opacity` is below 1
 - `Mask` is non-nil
 - `Mode` is not `Normal`
+- `Knockout` is true
 
 The last three force isolation because there is no other way to apply them to the
 group as a whole.
@@ -206,6 +208,43 @@ The root group is usually pass-through:
 ```go
 Root: canvas.Group{PassThrough: true, Opacity: 1, Layers: []canvas.Node{...}}
 ```
+
+### Knockout groups
+
+A translucent special-effect group normally composites over the pixels beneath
+it, so its color mixes with the backdrop. A poster's glow or sheen sometimes
+has to *replace* what is underneath instead: the group punches a hole in the
+already-composited pixels and then shows itself in that hole. Set `Knockout` to
+get that:
+
+```go
+&canvas.Group{
+    Opacity: 0.5, Knockout: true,
+    Layers: []canvas.Node{ ... },
+}
+```
+
+The renderer composites the children into the group's isolated buffer as usual,
+applies the group mask, and then, before the group's opacity is applied:
+
+1. clears the backdrop through the group's **shape coverage** — the isolated
+   buffer's alpha, so the mask and the children's own transparency shape the
+   hole — with a Porter-Duff destination-out;
+2. composites the group result into the hole with the group's mode and opacity.
+
+Shape coverage is taken before group opacity, so a coverage-one group at
+`Opacity` 0.5 over an opaque blue backdrop renders half-strength red at alpha
+0.5 with no blue left in it; the backdrop outside the group's shape is
+untouched. A normal isolated group in the same setup gives a 50/50 red-blue mix
+at full opacity. Translucent shapes punch proportionally: the backdrop keeps
+its `(1-coverage)` share, then the group composites over what remains.
+
+Knockout implies isolation even when `PassThrough` is true, since the hole needs
+the group rendered as a unit first. Nested knockout groups compose naturally:
+an inner group punches through its containing group's pixels, and the outer
+group punches its whole shape through the backdrop. An empty group has zero
+shape coverage and punches nothing. The default is false, and pass-through
+groups, existing blend modes, and plain groups keep their old behavior.
 
 ## Clipping
 
@@ -320,3 +359,5 @@ other content.
 - **`Place` overwrites**, it does not composite.
 - **Effect slice order is ignored.** See [stacking order](effects.md#stacking-order).
 - **The clip base is the last non-clipped layer**, and a group resets it.
+- **`Knockout` punches the backdrop before group opacity**, so a translucent
+  knockout group sits over transparency, not over the backdrop color.

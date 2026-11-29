@@ -150,6 +150,42 @@ func ExampleGroup() {
 	// isolated:     0.50
 }
 
+// A knockout group clears the backdrop through its shape before compositing
+// itself, so a translucent group never mixes with what lies beneath. The shape
+// is the group's alpha before group opacity. Pixels outside the shape keep the
+// backdrop
+func ExampleGroup_knockout() {
+	doc := &canvas.Document{
+		Width: 8, Height: 8,
+		Root: canvas.Group{
+			PassThrough: true, Opacity: 1,
+			Layers: []canvas.Node{
+				// Opaque blue backdrop
+				&canvas.Layer{Content: fill(8, 8, 0, 0, 1, 1), Opacity: 1},
+				&canvas.Group{
+					// Coverage-one red group at half opacity
+					Opacity: 0.5, Knockout: true,
+					Layers: []canvas.Node{
+						&canvas.Layer{Content: fill(8, 8, 1, 0, 0, 1), Opacity: 1},
+					},
+				},
+			},
+		},
+	}
+	out := canvas.MustRender(doc)
+	r, _, b, a := out.At(4, 4)
+	fmt.Printf("knockout: r %.1f b %.1f a %.1f\n", r, b, a)
+
+	// The same group without knockout mixes with the blue
+	doc.Root.Layers[1].(*canvas.Group).Knockout = false
+	out = canvas.MustRender(doc)
+	r, _, b, a = out.At(4, 4)
+	fmt.Printf("normal:   r %.1f b %.1f a %.1f\n", r, b, a)
+	// Output:
+	// knockout: r 0.5 b 0.0 a 0.5
+	// normal:   r 0.5 b 0.5 a 1.0
+}
+
 // ClipToBelow confines a layer to the alpha of the layer directly beneath it,
 // the equivalent of a Photoshop clipping mask. The base is whichever
 // non-clipped layer came last

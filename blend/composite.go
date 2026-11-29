@@ -120,6 +120,31 @@ func CompositeRect(dst, src *raster.Buffer, origin image.Point, m Mode, opacity 
 	})
 }
 
+// DestinationOut clears dst through src's alpha, the Porter-Duff
+// destination-out operator. Each dst pixel keeps the share (1-as) of all four
+// of its components, so an opaque source pixel punches fully transparent black
+// and a translucent one punches proportionally. Only src's alpha is read, its
+// color is ignored. Both buffers must be the same size. Fixed row bands keep
+// the result identical regardless of goroutine scheduling
+func DestinationOut(dst, src *raster.Buffer) {
+	if !dst.SameSize(src) {
+		panic("blend: DestinationOut requires equal-size buffers")
+	}
+	parallel.Rows(dst.Height, func(lo, hi int) {
+		for y := lo; y < hi; y++ {
+			i := y * dst.Width * 4
+			for x := 0; x < dst.Width; x++ {
+				keep := 1 - src.Pix[i+3]
+				dst.Pix[i] *= keep
+				dst.Pix[i+1] *= keep
+				dst.Pix[i+2] *= keep
+				dst.Pix[i+3] *= keep
+				i += 4
+			}
+		}
+	})
+}
+
 // compositeNormal is the source-over fast path over the rect r of dst. Normal
 // blending needs no un-premultiply, so it skips straight-color recovery
 // entirely, which is the common case since most layers use Normal
